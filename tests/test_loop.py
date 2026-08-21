@@ -1,0 +1,90 @@
+"""Loop control-flow tests using a stubbed completion() — no real LLM calls."""
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from agent import loop
+
+
+class _FakeFunction:
+    def __init__(self, name: str, arguments: str) -> None:
+        self.name = name
+        self.arguments = arguments
+
+
+class _FakeToolCall:
+    def __init__(self, call_id: str, name: str, arguments: str) -> None:
+        self.id = call_id
+        self.function = _FakeFunction(name, arguments)
+
+
+class _FakeMessage:
+    def __init__(
+        self, content: str | None = None, tool_calls: list[_FakeToolCall] | None = None
+    ) -> None:
+        self.content = content
+        self.tool_calls = tool_calls
+
+    def model_dump(self) -> dict[str, Any]:
+        return {"role": "assistant", "content": self.content}
+
+
+class _FakeChoice:
+    def __init__(self, message: _FakeMessage) -> None:
+        self.message = message
+
+
+class _FakeResponse:
+    def __init__(self, message: _FakeMessage) -> None:
+        self.choices = [_FakeChoice(message)]
+
+
+def _stub(responses: list[_FakeMessage]) -> Any:
+    """Build a fake completion() that yields the given messages in order."""
+    it: Iterator[_FakeMessage] = iter(responses)
+    calls = {"count": 0}
+
+    def fake_completion(*_args: Any, **_kwargs: Any) -> _FakeResponse:
+        calls["count"] += 1
+        return _FakeResponse(next(it))
+
+    fake_completion.calls = calls  # type: ignore[attr-defined]
+    return fake_completion
+
+
+def test_returns_text_when_no_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _stub([_FakeMessage(content="hello there")])
+    monkeypatch.setattr(loop, "completion", fake)
+
+    result = loop.run_agent("hi")
+
+    assert result == "hello there"
+    assert fake.calls["count"] == 1
+
+
+def test_runs_tool_then_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = _stub(
+        [
+            _FakeMessage(tool_calls=[_FakeToolCall("c1", "get_time", "{}")]),
+            _FakeMessage(content="The time is now."),
+        ]
+    )
+    monkeypatch.setattr(loop, "completion", fake)
+
+    result = loop.run_agent("what time is it?")
+
+    assert result == "The time is now."
+    assert fake.calls["count"] == 2
+
+
+def test_enforces_max_turns(monkeypatch: pytest.MonkeyPatch) -> None:
+    tool_call = _FakeMessage(tool_calls=[_FakeToolCall("c", "get_time", "{}")])
+    fake = _stub([tool_call for _ in range(3)])
+    monkeypatch.setattr(loop, "completion", fake)
+
+    result = loop.run_agent("loop forever", max_turns=3)
+
+    assert result == "(max turns reached)"
+    assert fake.calls["count"] == 3
