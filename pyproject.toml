@@ -24,7 +24,7 @@ target-version = "py311"
 extend-exclude = ["docs"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "T20"]
 
 [tool.mypy]
 python_version = "3.11"

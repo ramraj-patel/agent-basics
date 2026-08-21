@@ -26,7 +26,7 @@ line-length = 88
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]  # pycodestyle, pyflakes, isort, pyupgrade, bugbear
+select = ["E", "F", "I", "UP", "B", "T20"]  # +flake8-print (bans print())
 
 [tool.mypy]
 python_version = "3.11"
@@ -65,7 +65,7 @@ These are correctness *and* security requirements, not style preferences. See [A
 
 ## 5. Logging
 
-Use structured logging (stdlib `logging` with a JSON formatter, or `structlog`), never bare `print()` in library code (`rich`/`print` is fine in `main.py` for user-facing CLI output).
+Use structured logging (stdlib `logging` with a JSON formatter, or `structlog`). **Never call `print()` anywhere** — library code and CLI entry points alike, including the CLI's final answer. All output goes through `logging`. This is enforced by Ruff (`T20`) and by the always-on rule `.cursor/rules/no-print-use-logger.mdc`.
 
 Use **phase prefixes** in the log message so a run reads as a timeline (mirrors `nexa-agent`):
 

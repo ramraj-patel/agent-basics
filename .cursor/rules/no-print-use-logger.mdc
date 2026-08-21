@@ -1,0 +1,28 @@
+---
+description: Never use print(); always emit output through the logging module
+alwaysApply: true
+---
+
+# No print() — use a logger
+
+Never call `print()` anywhere in this codebase — library code *and* CLI entry
+points included. All output goes through the stdlib `logging` module.
+
+- Declare one module-level logger: `logger = logging.getLogger(__name__)`.
+- Configure level/handlers once at the entry point with `logging.basicConfig(...)`.
+- Pass args to the logger (lazy `%` formatting); do not pre-format with f-strings.
+- Reuse the phase prefixes from `docs/GUIDELINES.md` §5 where they apply
+  (`[REQUEST]`, `[THINKING]`, `[TOOL_CALL]`, `[TOOL_RESPONSE]`, `[RESPONSE]`).
+
+```python
+# ❌ BAD
+print(f"result: {result}")
+print("usage: ...", file=sys.stderr)
+
+# ✅ GOOD
+import logging
+
+logger = logging.getLogger(__name__)
+logger.info("result: %s", result)
+logger.error("usage: ...")
+```
