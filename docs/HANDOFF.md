@@ -62,7 +62,7 @@ All green, then one small commit. Do not batch multiple stages into one commit.
 - **How the loop works / staged detail:** [AGENT_GUIDE.md](AGENT_GUIDE.md)
 - **Standards + safety (must-follow):** [GUIDELINES.md](GUIDELINES.md)
 - **Quality measurement:** [EVALS.md](EVALS.md)
-- **Reference implementation to mirror:** `nexa-agent` — loop `src/agent/agent.ts`, tools `src/agent/tools.ts`, skills `src/agent/skills.ts`, prompt composition `src/agent/system-prompt.ts`, workspace `src/agent/workspace.ts`, tracing/evals `docs/tracing-and-evals-plan.md`.
+- **Reference implementation to mirror:** a production TypeScript agent — loop `src/agent/agent.ts`, tools `src/agent/tools.ts`, skills `src/agent/skills.ts`, prompt composition `src/agent/system-prompt.ts`, workspace `src/agent/workspace.ts`, tracing/evals `docs/tracing-and-evals-plan.md`.
 
 ## Open decisions for the builder (pick sensible defaults, note them)
 

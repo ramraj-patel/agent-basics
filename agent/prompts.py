@@ -1,8 +1,8 @@
 """Layered system-prompt composer: assemble the prompt from independent parts.
 
-Order mirrors nexa-agent's composeSystemPrompt (AGENT_GUIDE.md 2.3): base rules +
-skill index + environment + workspace state + conversation summary. Composing from
-parts lets each layer be toggled and tested on its own.
+Order mirrors the reference agent's composeSystemPrompt (AGENT_GUIDE.md 2.3): base
+rules + skill index + environment + workspace state + conversation summary.
+Composing from parts lets each layer be toggled and tested on its own.
 """
 
 from datetime import UTC, datetime

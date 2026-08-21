@@ -1,6 +1,6 @@
 # Evals & Tracing
 
-How to know whether the agent is actually good — and whether a change made it better or worse. Grounded in `nexa-agent`'s approach (`docs/tracing-and-evals-plan.md`, `scripts/eval/*`), rebuilt for the provider-agnostic Python stack.
+How to know whether the agent is actually good — and whether a change made it better or worse. Grounded in the reference agent's approach (`docs/tracing-and-evals-plan.md`, `scripts/eval/*`), rebuilt for the provider-agnostic Python stack.
 
 ## Guiding philosophy
 
@@ -42,7 +42,7 @@ When structural checks are not enough (e.g. "was the answer actually correct/gro
 
 ### Dataset shape
 
-Each case describes intent and expected *behavior*, not expected values (mirrors `nexa-agent`'s Phoenix example format). Synthetic example:
+Each case describes intent and expected *behavior*, not expected values (mirrors the reference agent's Phoenix example format). Synthetic example:
 
 ```json
 {
@@ -59,7 +59,7 @@ Each case describes intent and expected *behavior*, not expected values (mirrors
 
 ### The four evaluators
 
-Same dimensions `nexa-agent` uses (via `@arizeai/phoenix-evals`); available in Python via `phoenix.evals` or a hand-written judge prompt:
+Same dimensions the reference agent uses (via `@arizeai/phoenix-evals`); available in Python via `phoenix.evals` or a hand-written judge prompt:
 
 | Evaluator | Question it answers |
 | --- | --- |
@@ -68,7 +68,7 @@ Same dimensions `nexa-agent` uses (via `@arizeai/phoenix-evals`); available in P
 | **Faithfulness** | Is the final answer grounded in tool outputs (no invented numbers)? |
 | **Correctness** | Does the answer actually address the user's query (no wrong/incomplete conclusions)? |
 
-Each returns a label + score; average or threshold them (e.g. pass ≥ 0.75, matching `nexa-agent`'s threshold).
+Each returns a label + score; average or threshold them (e.g. pass ≥ 0.75, matching the reference agent's threshold).
 
 ### Tolerances (documented, applied by the judge)
 
@@ -107,7 +107,7 @@ agent.run                     (root: model, turns, tokens, elapsed_ms)
   2. run each example through the agent (the *task*),
   3. score the trajectory with the four evaluators,
   4. push results back so runs are comparable side-by-side in the Phoenix UI.
-- Keep per-dataset run context (identity, "product", timezone) in one place — a small `evals/eval_config.py` keyed by dataset name (mirrors `nexa-agent`'s `scripts/eval/eval-config.ts`).
+- Keep per-dataset run context (identity, "product", timezone) in one place — a small `evals/eval_config.py` keyed by dataset name (mirrors the reference agent's `scripts/eval/eval-config.ts`).
 
 ### What you get
 

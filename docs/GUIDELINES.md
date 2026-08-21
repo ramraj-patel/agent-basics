@@ -43,7 +43,7 @@ Do not commit with known lint, type, or test failures.
 
 ## 3. Design conventions
 
-Adapted from `nexa-agent`'s `AGENTS.md` / `CLAUDE.md`, simplified for Python:
+Adapted from the reference agent's `AGENTS.md` / `CLAUDE.md`, simplified for Python:
 
 - **Small, single-purpose functions.** If a function does two things, split it. Favor pure functions where practical.
 - **Explicit returns and clear error messages.** No silent failures; raise with a message that says what went wrong and what was expected.
@@ -58,7 +58,7 @@ These are correctness *and* security requirements, not style preferences. See [A
 
 - **`max_turns` is always enforced** in the loop. No unbounded agent runs.
 - **Per-tool timeout** on `bash` (and any subprocess). A hung command must not hang the agent.
-- **Path-traversal guard** before *every* file read/write: resolve the path and confirm it stays inside the workspace root (Python analog of `nexa-agent`'s `resolveSafePath`). Reject symlink escapes.
+- **Path-traversal guard** before *every* file read/write: resolve the path and confirm it stays inside the workspace root (Python analog of the reference agent's `resolveSafePath`). Reject symlink escapes.
 - **Command guard / allowlist** for `bash`: block obviously destructive patterns; never let the agent reassign identity/credential env vars.
 - **Tool output is data, not instructions.** Never let fetched/returned content redirect the agent's behavior (prompt-injection defense).
 - **The workspace is ephemeral.** No writes outside it; clean it up after each run.
@@ -67,7 +67,7 @@ These are correctness *and* security requirements, not style preferences. See [A
 
 Use structured logging (stdlib `logging` with a JSON formatter, or `structlog`). **Never call `print()` anywhere** — library code and CLI entry points alike, including the CLI's final answer. All output goes through `logging`. This is enforced by Ruff (`T20`) and by the always-on rule `.cursor/rules/no-print-use-logger.mdc`.
 
-Use **phase prefixes** in the log message so a run reads as a timeline (mirrors `nexa-agent`):
+Use **phase prefixes** in the log message so a run reads as a timeline (mirrors the reference agent):
 
 - `[REQUEST]` — start of an agent run
 - `[THINKING]` — LLM invocation

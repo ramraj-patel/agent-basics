@@ -64,9 +64,9 @@ Key points that trip people up:
 
 ---
 
-## 2. Portable ideas from a production agent (`nexa-agent`)
+## 2. Portable ideas from a production agent
 
-`nexa-agent` is a TypeScript service, but its agent loop is exactly the pattern above. These design choices are language-independent and worth copying. File references point at the TS source so you can see the original.
+The reference agent is a TypeScript service, but its agent loop is exactly the pattern above. These design choices are language-independent and worth copying. File references point at the TS source so you can see the original.
 
 ### 2.1 Few generic tools, not many specific ones
 It ships only four tools: `bash`, `read`, `write`, `edit` (`src/agent/tools.ts`). `bash` does the heavy lifting (`curl`, `jq`, date math). A handful of general primitives composes better than dozens of narrow tools and keeps the tool schema small (which the model reads on every call).
@@ -97,7 +97,7 @@ Each run gets a scratch directory where the agent reads/writes files (`src/agent
 The loop emits lifecycle events (turn start/end, tool start/end, text deltas) so a CLI or UI can stream progress, and it accumulates token usage per turn for cost visibility.
 
 ### What to skip while learning
-`nexa-agent` also has MySQL + Redis, a BullMQ scheduler, cloud auth/proxy, and sandboxed OS users. None of that is needed to understand or run an agent. Ignore it until you have a reason. (The HTTP/SSE server — originally in this "skip" list — is now implemented as **Stage 6** below: a thin FastAPI wrapper over the unchanged loop.)
+The reference agent also has MySQL + Redis, a BullMQ scheduler, cloud auth/proxy, and sandboxed OS users. None of that is needed to understand or run an agent. Ignore it until you have a reason. (The HTTP/SSE server — originally in this "skip" list — is now implemented as **Stage 6** below: a thin FastAPI wrapper over the unchanged loop.)
 
 ---
 
@@ -127,7 +127,7 @@ Build in small, verifiable steps. Each stage is a runnable increment and (ideall
 ### Stage 0 — Bare call (no tools)
 **Goal:** make one `completion()` call and print the reply.
 **Teaches:** the `messages` list, roles (`system`/`user`/`assistant`), and how a model response is shaped.
-**Mirrors:** the LLM call inside `nexa-agent`'s `agent.ts`.
+**Mirrors:** the LLM call inside the reference agent's `agent.ts`.
 
 ### Stage 1 — The tool loop
 **Goal:** add one trivial tool (e.g. `get_time`) and implement the `while` loop from Section 1.
@@ -151,12 +151,12 @@ Build in small, verifiable steps. Each stage is a runnable increment and (ideall
 ### Stage 5 — Robustness + observability
 **Goal:** enforce guardrails, emit streaming events, track token usage, and add OpenTelemetry tracing to Phoenix.
 **Teaches:** production-shaped concerns: safety, cost, and being able to *see* what the agent did.
-**Mirrors:** `nexa-agent`'s `subscribe()` event handling + `docs/tracing-and-evals-plan.md`.
+**Mirrors:** the reference agent's `subscribe()` event handling + `docs/tracing-and-evals-plan.md`.
 
 ### Stage 6 — HTTP + streaming server + web page
 **Goal:** expose the agent over HTTP without touching the loop — a blocking `POST /chat`, a streaming `POST /chat/stream` (Server-Sent Events driven by the Stage 5 lifecycle events), session read routes backed by `agent/memory.py`, and one static page to start/resume a session and watch a run stream live.
 **Teaches:** bridging a blocking run to SSE (`asyncio.to_thread` + `asyncio.Queue` + `loop.call_soon_threadsafe`), a stable event wire contract, and reusing the CLI's orchestration from a server without duplicating it.
-**Mirrors:** `nexa-agent`'s `src/routes/chat.ts` SSE contract and `public/dev-playground` reader. See the "Run as a server (Stage 6)" section of the [README](../README.md).
+**Mirrors:** the reference agent's `src/routes/chat.ts` SSE contract and `public/dev-playground` reader. See the "Run as a server (Stage 6)" section of the [README](../README.md).
 
 ```mermaid
 flowchart LR
@@ -172,7 +172,7 @@ flowchart LR
 
 ## 5. Suggested project layout
 
-Documented target structure (created during implementation, not now). Each module maps to the `nexa-agent` file that inspired it.
+Documented target structure (created during implementation, not now). Each module maps to the reference-agent file that inspired it.
 
 ```
 agent-basic/
@@ -180,16 +180,16 @@ agent-basic/
 ├── pyproject.toml          # deps + ruff/mypy/pytest config
 ├── .env.example            # MODEL + provider key placeholders
 ├── agent/
-│   ├── loop.py             # run_agent(): the while loop        <- nexa src/agent/agent.ts
-│   ├── tools.py            # bash/read/write/edit + registry     <- nexa src/agent/tools.ts
-│   ├── prompts.py          # layered system-prompt builder       <- nexa src/agent/system-prompt.ts
-│   ├── skills.py           # skill index + loader                <- nexa src/agent/skills.ts
-│   ├── workspace.py        # create/destroy scratch dir          <- nexa src/agent/workspace.ts
-│   ├── memory.py           # session history + summarization     <- nexa src/agent/session-history.ts
-│   └── safety.py           # path guard, command guard           <- nexa src/security/*
+│   ├── loop.py             # run_agent(): the while loop        <- src/agent/agent.ts
+│   ├── tools.py            # bash/read/write/edit + registry     <- src/agent/tools.ts
+│   ├── prompts.py          # layered system-prompt builder       <- src/agent/system-prompt.ts
+│   ├── skills.py           # skill index + loader                <- src/agent/skills.ts
+│   ├── workspace.py        # create/destroy scratch dir          <- src/agent/workspace.ts
+│   ├── memory.py           # session history + summarization     <- src/agent/session-history.ts
+│   └── safety.py           # path guard, command guard           <- src/security/*
 ├── skills/
-│   └── <name>/SKILL.md     # progressive-disclosure skill docs   <- nexa skills/**/SKILL.md
-├── config.py               # load MODEL + keys + settings        <- nexa src/config/*
+│   └── <name>/SKILL.md     # progressive-disclosure skill docs   <- skills/**/SKILL.md
+├── config.py               # load MODEL + keys + settings        <- src/config/*
 └── evals/                  # see EVALS.md
 ```
 

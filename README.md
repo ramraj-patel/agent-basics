@@ -2,7 +2,7 @@
 
 A from-scratch learning project for building a **coding/tool-using AI agent in Python**, starting from the absolute basics and growing in clear stages.
 
-The design is distilled from a production TypeScript agent (`nexa-agent`) but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
+The design is distilled from a production TypeScript agent but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
 > Status: **Stages 0–6 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
@@ -73,7 +73,7 @@ GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json
 ### Vertex AI setup (current default)
 
 1. **Enable the Vertex AI API** (`aiplatform.googleapis.com`) in your GCP project.
-2. **Pick a location** — `us-east4` (matches `nexa-agent`) or `us-central1`. Some newer Gemini models also accept `global`.
+2. **Pick a location** — `us-east4` (matches the reference agent) or `us-central1`. Some newer Gemini models also accept `global`.
 3. **Ensure model access** — Gemini is available by default; Claude / other Model Garden models must be enabled in the Model Garden. Claude on Vertex uses `MODEL=vertex_ai/claude-sonnet-4@20250514`.
 4. **Authenticate** with one of:
    - **Service account** (recommended for deploys): create a key with the **Vertex AI User** role (`roles/aiplatform.user`) and point `GOOGLE_APPLICATION_CREDENTIALS` at the JSON file; or

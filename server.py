@@ -5,8 +5,8 @@ unchanged. ``POST /chat`` runs a prompt in a threadpool and returns the answer a
 JSON; ``POST /chat/stream`` bridges the same blocking run to Server-Sent Events by
 feeding the Stage 5 ``on_event`` callback through an ``asyncio.Queue`` and emitting
 one ``event:``/``data:`` frame per lifecycle event, terminated by a ``done`` frame
-(mirrors nexa-agent's ``src/routes/chat.ts``). Two read routes expose persisted
-sessions, and the static page at ``/`` drives it all.
+(mirrors the reference agent's ``src/routes/chat.ts``). Two read routes expose
+persisted sessions, and the static page at ``/`` drives it all.
 """
 
 import asyncio
