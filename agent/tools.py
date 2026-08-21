@@ -1,10 +1,21 @@
-"""Tools the agent can call. Stage 1 ships a single trivial tool: get_time."""
+"""Tools the agent can call: get_time plus workspace-bound bash/read/write/edit."""
 
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
+
+from agent.safety import (
+    BlockedCommandError,
+    SafetyError,
+    assert_safe_command,
+    resolve_safe_path,
+)
+
+DEFAULT_BASH_TIMEOUT = 30
 
 
 class Tool:
@@ -58,5 +69,127 @@ get_time = Tool(
 
 
 def default_tools() -> dict[str, Tool]:
-    """Return the registry of tools available to the agent."""
+    """Return the minimal registry (get_time only, no workspace required)."""
     return {get_time.name: get_time}
+
+
+class BashArgs(BaseModel):
+    """A shell command to run inside the workspace."""
+
+    command: str
+
+
+class ReadArgs(BaseModel):
+    """Path (relative to the workspace) of the file to read."""
+
+    path: str
+
+
+class WriteArgs(BaseModel):
+    """Path (relative to the workspace) and the content to write."""
+
+    path: str
+    content: str
+
+
+class EditArgs(BaseModel):
+    """Replace the first occurrence of ``old`` with ``new`` in the file at ``path``."""
+
+    path: str
+    old: str
+    new: str
+
+
+def _make_bash(root: Path, timeout: int = DEFAULT_BASH_TIMEOUT) -> Callable[..., str]:
+    def _bash(command: str) -> str:
+        try:
+            assert_safe_command(command)
+        except BlockedCommandError as exc:
+            return f"error: {exc}"
+        try:
+            completed = subprocess.run(
+                command,
+                shell=True,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return f"error: command timed out after {timeout}s"
+        output = completed.stdout + completed.stderr
+        return output if output else f"(exit {completed.returncode}, no output)"
+
+    return _bash
+
+
+def _make_read(root: Path) -> Callable[..., str]:
+    def _read(path: str) -> str:
+        try:
+            return resolve_safe_path(root, path).read_text()
+        except (SafetyError, OSError) as exc:
+            return f"error: {exc}"
+
+    return _read
+
+
+def _make_write(root: Path) -> Callable[..., str]:
+    def _write(path: str, content: str) -> str:
+        try:
+            target = resolve_safe_path(root, path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content)
+        except (SafetyError, OSError) as exc:
+            return f"error: {exc}"
+        return f"wrote {len(content)} bytes to {path}"
+
+    return _write
+
+
+def _make_edit(root: Path) -> Callable[..., str]:
+    def _edit(path: str, old: str, new: str) -> str:
+        try:
+            target = resolve_safe_path(root, path)
+            original = target.read_text()
+            if old not in original:
+                return f"error: {old!r} not found in {path}"
+            target.write_text(original.replace(old, new, 1))
+        except (SafetyError, OSError) as exc:
+            return f"error: {exc}"
+        return f"edited {path}"
+
+    return _edit
+
+
+def build_tools(
+    root: Path, bash_timeout: int = DEFAULT_BASH_TIMEOUT
+) -> dict[str, Tool]:
+    """Return the full tool registry bound to a workspace ``root``."""
+    tools = [
+        get_time,
+        Tool(
+            "bash",
+            "Run a shell command inside the workspace.",
+            BashArgs,
+            _make_bash(root, bash_timeout),
+        ),
+        Tool(
+            "read",
+            "Read a text file from the workspace.",
+            ReadArgs,
+            _make_read(root),
+        ),
+        Tool(
+            "write",
+            "Write a text file into the workspace (creates parent dirs).",
+            WriteArgs,
+            _make_write(root),
+        ),
+        Tool(
+            "edit",
+            "Replace the first occurrence of old with new in a workspace file.",
+            EditArgs,
+            _make_edit(root),
+        ),
+    ]
+    return {tool.name: tool for tool in tools}
