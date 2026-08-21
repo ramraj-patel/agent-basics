@@ -20,11 +20,15 @@ def run_agent(
     tools: dict[str, Tool] | None = None,
     system: str = DEFAULT_SYSTEM,
     max_turns: int = DEFAULT_MAX_TURNS,
+    trace: list[dict[str, Any]] | None = None,
 ) -> str:
     """Run the agent loop for one prompt and return the final text reply.
 
     The loop stops when the model returns a message with no tool calls, or when
-    ``max_turns`` is reached (the safety backstop against infinite loops).
+    ``max_turns`` is reached (the safety backstop against infinite loops). When a
+    ``trace`` list is passed, each tool call is appended to it as
+    ``{"turn", "tool", "args"}`` so callers (e.g. evals) can inspect the
+    trajectory.
     """
     registry = default_tools() if tools is None else tools
     messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
@@ -48,6 +52,8 @@ def run_agent(
             name = call.function.name
             args = json.loads(call.function.arguments or "{}")
             logger.info("[TOOL_CALL] turn=%d tool=%s args=%s", turn, name, args)
+            if trace is not None:
+                trace.append({"turn": turn, "tool": name, "args": args})
             result = registry[name].run(**args)
             logger.info("[TOOL_RESPONSE] turn=%d tool=%s", turn, name)
             messages.append(

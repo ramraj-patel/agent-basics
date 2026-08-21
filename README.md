@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent (`nexa-agent`) but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **documentation only.** No runnable code exists yet. These docs describe what to build and how; the code lands in a later session (see [docs/HANDOFF.md](docs/HANDOFF.md)).
+> Status: **Stages 0–3 implemented** (bare call → tool loop → primitives + workspace → skills). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -23,26 +23,19 @@ Everything else — tools, skills, prompts, workspace, memory, evals — is scaf
 | [docs/EVALS.md](docs/EVALS.md) | How to measure quality: staged evals (smoke tests → LLM-as-judge → Phoenix experiments) and tracing. |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | "Start here" for the implementation session: first steps, build order, acceptance criteria. |
 
-## Prerequisites (for when you start building)
+## Prerequisites
 
 - **Python 3.11+**
 - **[uv](https://docs.astral.sh/uv/)** for environment and dependency management
 - **One LLM provider API key** (Anthropic, OpenAI, Google Gemini, or a local runtime like Ollama)
 
-## Setup (planned)
-
-These commands describe the intended setup. They will work once the Stage 0/1 code exists (see [docs/HANDOFF.md](docs/HANDOFF.md)).
+## Setup
 
 ```bash
-# 1. Create the environment
-uv venv
-source .venv/bin/activate
+# 1. Install runtime + dev dependencies (from pyproject.toml / uv.lock)
+uv sync
 
-# 2. Install runtime + dev dependencies
-uv pip install litellm pydantic python-dotenv rich
-uv pip install --group dev ruff mypy pytest   # PEP enforcement + tests
-
-# 3. Configure your provider
+# 2. Configure your provider
 cp .env.example .env
 #   then edit .env
 ```
@@ -88,14 +81,38 @@ GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json
 
 LiteLLM reads `VERTEXAI_PROJECT`, `VERTEXAI_LOCATION`, and `GOOGLE_APPLICATION_CREDENTIALS` from the environment; no key file path is needed when using ADC.
 
-## Running (planned)
+## Running
 
 ```bash
-# Stage 1: one-shot prompt through the agent loop
-python main.py "What time is it in UTC?"
+# One-shot prompt through the agent loop (ephemeral workspace + skills)
+uv run python main.py "What time is it in UTC?"
 ```
 
-Later stages add a workspace, skills, memory, and tracing — all documented in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+The agent has `get_time` plus workspace-scoped `bash`/`read`/`write`/`edit`, and a
+`read_skill` tool: it reads the matching `skills/<name>/SKILL.md` before acting on a
+task (progressive disclosure). Later stages add memory and tracing — all documented
+in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+
+## Develop & validate
+
+Definition-of-done gate — run all four before every commit; all must be green:
+
+```bash
+uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest -q
+```
+
+Other useful commands:
+
+```bash
+uv run pytest -q                       # Level 0 smoke tests (deterministic, no network)
+uv run pytest tests/test_skills.py -v  # just the skill tests
+uv run python evals/run_level1.py      # Level 1 LLM-as-judge evals (needs a live provider)
+```
+
+`evals/run_level1.py` runs each case in `evals/dataset.jsonl` through the agent and
+scores the trajectory (tool selection, invocation, faithfulness, correctness) with an
+LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
+[docs/EVALS.md](docs/EVALS.md) for the eval levels.
 
 ## Why provider-agnostic + Phoenix?
 
