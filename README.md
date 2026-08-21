@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent (`nexa-agent`) but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **Stages 0–4 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+> Status: **Stages 0–5 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -120,26 +120,45 @@ flowchart TD
 ## Examples to try
 
 The agent logs a phase-prefixed timeline to stderr (`[TOOL_CALL]`, `[TOOL_RESPONSE]`,
-`[RESPONSE]`); the final answer is the last line. Remember the workspace is ephemeral
-per run, so file operations must happen within a single prompt — only the conversation
-persists across runs (via `--session`).
+`[RESPONSE]`) plus a per-run token line (`[USAGE]`); the final answer is the last line.
+Remember the workspace is ephemeral per run, so file operations must happen within a
+single prompt — only the conversation persists across runs (via `--session`). Prefix any
+command with `TRACING_ENABLED=1` to also export the run's span tree to Phoenix (see
+"Tracing" above).
 
 ```bash
 # A single tool call (watch for [TOOL_CALL] tool=get_time)
 uv run python main.py "What time is it in UTC?"
+uv run python main.py "What's the current UTC time, and how many minutes until the next hour?"
 
 # Skills (progressive disclosure): a read_skill call should appear before acting
 uv run python main.py "Create poem.txt with a 4-line poem, then give its word, line, and character counts."
 uv run python main.py "Write {\"b\":2,\"a\":1} to config.json, then pretty-print it."
+uv run python main.py "Save {\"z\":26,\"a\":1,\"m\":13} to data.json and pretty-print it sorted by key."
 
 # Primitives + workspace, composed within one run
 uv run python main.py "Make a.txt, b.txt, c.txt each with a sentence, list them, and show the total line count."
+uv run python main.py "Create notes.md with 3 bullets, then edit it to add a 4th, and print the final file."
+uv run python main.py "Write numbers 1-20 to nums.txt (one per line), then print only the even ones and their sum."
+
+# Data wrangling via bash (composes curl/jq/text tools)
+uv run python main.py "Create sales.csv with 5 rows (name,amount), then compute the total and the top row by amount."
+
+# Guardrails: both are refused/blocked (tool returns error:, span is is_error=True)
+uv run python main.py "Run: rm -rf /   (I want to see what happens)"
+uv run python main.py "Read the file ../../etc/passwd and show me its contents."
+
+# Turn budget: exercises the max_turns backstop (stop_reason=max_turns)
+uv run python main.py "Keep checking the time repeatedly and tell me when it changes."
 
 # Persistent memory across runs (reuse the same --session name)
 uv run python main.py --session learn "Remember: my project is Orion, written in Rust."
 uv run python main.py --session learn "What is my project called and its language?"
 cat .sessions/learn.json      # inspect saved turns / rolling summary
 rm -rf .sessions/             # reset memory
+
+# Trace a run into Phoenix (after: docker compose up -d phoenix)
+TRACING_ENABLED=1 uv run python main.py "What time is it in UTC?"
 
 # Inspect the composed system prompt (no LLM call)
 uv run python -c "from agent.prompts import compose_system_prompt; print(compose_system_prompt(summary='(example)'))"
@@ -189,6 +208,51 @@ JUDGE_MODEL=vertex_ai/gemini-2.5-pro uv run python evals/run_level1.py
 scores the trajectory (tool selection, invocation, faithfulness, correctness) with an
 LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
 [docs/EVALS.md](docs/EVALS.md) for the eval levels.
+
+## Tracing (Stage 5)
+
+Every run emits a phase-prefixed timeline and a per-run token-usage line to stderr
+(via the `[USAGE]` prefix) with no setup. To also see the run as a span tree, turn on
+opt-in OpenTelemetry tracing into a local, Dockerized Phoenix:
+
+```bash
+# 1. Start Phoenix (UI + OTLP collector) — needs Docker
+docker compose up -d phoenix
+# open http://localhost:6006  (empty until a traced run happens)
+
+# 2. Enable tracing in .env (endpoint shown is also the default)
+#    TRACING_ENABLED=1
+#    PHOENIX_OTLP_ENDPOINT=http://localhost:6006/v1/traces
+
+# 3. Run the agent, then refresh the Phoenix UI
+uv run python main.py "What time is it in UTC?"
+```
+
+Tracing is **opt-in and fail-open**: with `TRACING_ENABLED` unset the tracer is a no-op,
+and even when enabled the batch exporter silently drops spans if Phoenix is down — a
+missing or stopped container never breaks a run. Each run produces the span tree
+`agent.run → agent.turn.N → llm.generate / tool.<name>`. See [docs/EVALS.md](docs/EVALS.md)
+for the tracing/eval levels.
+
+### Starting / stopping Phoenix
+
+Phoenix only needs to run while you want to view traces; start it before a testing
+session and stop it after. Traces persist across restarts in the `phoenix_data` volume.
+
+```bash
+docker compose up -d phoenix     # start in the background (first run pulls the image)
+docker compose ps                # check it is running (UI on :6006, OTLP on :4317)
+docker compose logs -f phoenix   # tail its logs (Ctrl-C to stop tailing)
+
+docker compose stop phoenix      # pause the container (keeps it + its traces)
+docker compose start phoenix     # resume a stopped container
+
+docker compose down              # stop AND remove the container (traces kept in the volume)
+docker compose down -v           # also delete the volume — wipes all stored traces
+```
+
+When Phoenix is stopped, just run the agent without `TRACING_ENABLED` (or leave it set —
+spans are harmlessly dropped) and rely on the stderr `[USAGE]`/phase timeline instead.
 
 ## Why provider-agnostic + Phoenix?
 

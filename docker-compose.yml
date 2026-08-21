@@ -1,0 +1,17 @@
+# Local Arize Phoenix for Stage 5 tracing.
+#   docker compose up -d phoenix     # start (UI + OTLP collector)
+#   open http://localhost:6006       # view traces
+# The agent exports spans to http://localhost:6006/v1/traces when TRACING_ENABLED=1.
+services:
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: agent-basic-phoenix
+    ports:
+      - "6006:6006" # UI and OTLP/HTTP collector (/v1/traces)
+      - "4317:4317" # OTLP/gRPC collector (unused by default; handy for a future switch)
+    volumes:
+      - phoenix_data:/root/.phoenix
+    restart: unless-stopped
+
+volumes:
+  phoenix_data:

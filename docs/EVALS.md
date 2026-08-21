@@ -85,7 +85,7 @@ The regression-testing tier: instrument the loop, store datasets centrally, and 
 
 ### 2a. Tracing (OpenTelemetry → Phoenix)
 
-- Run Phoenix locally (Docker or `pip install arize-phoenix`); it listens for OTLP on `http://localhost:6006`.
+- Run Phoenix locally via Docker: `docker compose up -d phoenix` (see the repo `docker-compose.yml`). It serves the UI and the OTLP/HTTP collector on `http://localhost:6006` (and OTLP/gRPC on `4317`). Enable export from the agent with `TRACING_ENABLED=1`; the exporter targets `PHOENIX_OTLP_ENDPOINT` (default `http://localhost:6006/v1/traces`).
 - Instrument the loop to emit a span tree per run:
 
 ```
@@ -124,8 +124,8 @@ agent.run                     (root: model, turns, tokens, elapsed_ms)
 
 ## Extra dependencies (Level 2)
 
-```bash
-uv pip install arize-phoenix openinference-instrumentation opentelemetry-sdk opentelemetry-exporter-otlp
-```
+The OpenTelemetry SDK and OTLP/HTTP exporter ship as project dependencies
+(`opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-http`), installed by `uv sync`.
+Phoenix itself runs as a container (`docker compose up -d phoenix`), not a Python dependency.
 
 Level 0 needs only `pytest`. Level 1 needs your existing provider (via `litellm`) for the judge model.
