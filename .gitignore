@@ -16,5 +16,8 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Agent session memory (Stage 4)
+.sessions/
+
 # OS / editor
 .DS_Store

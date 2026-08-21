@@ -88,3 +88,25 @@ def test_enforces_max_turns(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result == "(max turns reached)"
     assert fake.calls["count"] == 3
+
+
+def test_history_is_prepended_before_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    def fake_completion(*_args: Any, **kwargs: Any) -> _FakeResponse:
+        captured["messages"] = kwargs["messages"]
+        return _FakeResponse(_FakeMessage(content="ok"))
+
+    monkeypatch.setattr(loop, "completion", fake_completion)
+    history = [
+        {"role": "user", "content": "my name is Sam"},
+        {"role": "assistant", "content": "Hi Sam"},
+    ]
+
+    result = loop.run_agent("what is my name?", history=history)
+
+    assert result == "ok"
+    contents = [message.get("content") for message in captured["messages"]]
+    assert "my name is Sam" in contents
+    assert "Hi Sam" in contents
+    assert captured["messages"][-1] == {"role": "user", "content": "what is my name?"}

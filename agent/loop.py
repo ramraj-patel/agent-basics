@@ -21,6 +21,7 @@ def run_agent(
     system: str = DEFAULT_SYSTEM,
     max_turns: int = DEFAULT_MAX_TURNS,
     trace: list[dict[str, Any]] | None = None,
+    history: list[dict[str, Any]] | None = None,
 ) -> str:
     """Run the agent loop for one prompt and return the final text reply.
 
@@ -28,10 +29,14 @@ def run_agent(
     ``max_turns`` is reached (the safety backstop against infinite loops). When a
     ``trace`` list is passed, each tool call is appended to it as
     ``{"turn", "tool", "args"}`` so callers (e.g. evals) can inspect the
-    trajectory.
+    trajectory. ``history`` holds prior conversation turns to replay before the
+    new prompt (multi-turn memory).
     """
     registry = default_tools() if tools is None else tools
-    messages: list[dict[str, Any]] = [{"role": "user", "content": prompt}]
+    messages: list[dict[str, Any]] = [
+        *(history or []),
+        {"role": "user", "content": prompt},
+    ]
     logger.info("[REQUEST] prompt=%r max_turns=%d", prompt, max_turns)
 
     for turn in range(max_turns):

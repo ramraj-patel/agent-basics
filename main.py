@@ -1,10 +1,13 @@
-"""CLI entry: run one prompt through the agent loop in a workspace, log the reply."""
+"""CLI entry: run one prompt through the agent loop with persistent session memory."""
 
+import argparse
 import logging
 import sys
 
-from agent.loop import DEFAULT_SYSTEM, run_agent
-from agent.skills import build_skill_tool, system_prompt_with_skills
+from agent.loop import run_agent
+from agent.memory import append_turn, load_session, maybe_summarize, save_session
+from agent.prompts import compose_system_prompt
+from agent.skills import build_skill_tool
 from agent.tools import build_tools
 from agent.workspace import Workspace
 
@@ -12,18 +15,33 @@ logger = logging.getLogger(__name__)
 
 
 def main() -> None:
-    """Parse the CLI prompt, run the agent in an ephemeral workspace, log the reply."""
+    """Run one prompt in a workspace, threading a persistent session through it."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
-    if len(sys.argv) < 2:
-        logger.error('usage: python main.py "your prompt"')
-        raise SystemExit(1)
+    parser = argparse.ArgumentParser(description="Run one prompt through the agent.")
+    parser.add_argument("prompt", help="the user prompt to run")
+    parser.add_argument(
+        "--session",
+        default="default",
+        help="session name for persistent memory (default: 'default')",
+    )
+    args = parser.parse_args()
 
+    session = load_session(args.session)
     skill_tool = build_skill_tool()
-    system = system_prompt_with_skills(DEFAULT_SYSTEM)
     with Workspace.create() as workspace:
         tools = build_tools(workspace.root)
         tools[skill_tool.name] = skill_tool
-        answer = run_agent(sys.argv[1], tools=tools, system=system)
+        system = compose_system_prompt(
+            workspace_root=workspace.root, summary=session.summary
+        )
+        answer = run_agent(
+            args.prompt, tools=tools, system=system, history=list(session.turns)
+        )
+
+    append_turn(session, "user", args.prompt)
+    append_turn(session, "assistant", answer)
+    maybe_summarize(session)
+    save_session(session)
     logger.info("%s", answer)
 
 

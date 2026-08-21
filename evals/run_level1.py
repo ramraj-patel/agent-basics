@@ -15,8 +15,9 @@ from typing import Any
 
 from litellm import completion
 
-from agent.loop import DEFAULT_SYSTEM, run_agent
-from agent.skills import build_skill_tool, system_prompt_with_skills
+from agent.loop import run_agent
+from agent.prompts import compose_system_prompt
+from agent.skills import build_skill_tool
 from agent.tools import build_tools
 from agent.workspace import Workspace
 from config import MODEL
@@ -55,13 +56,13 @@ def load_dataset(path: Path = DATASET_PATH) -> list[dict[str, Any]]:
 def run_case(case: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
     """Run one case through the agent in a workspace; return (trace, final_answer)."""
     query = case["input"]["query"]
-    system = system_prompt_with_skills(DEFAULT_SYSTEM)
     skill_tool = build_skill_tool()
     with Workspace.create() as workspace:
         tools = build_tools(workspace.root)
         tools[skill_tool.name] = skill_tool
         for name, content in case.get("files", {}).items():
             (workspace.root / name).write_text(content)
+        system = compose_system_prompt(workspace_root=workspace.root)
         trace: list[dict[str, Any]] = []
         answer = run_agent(query, tools=tools, system=system, trace=trace)
     return trace, answer

@@ -1,0 +1,110 @@
+"""Session memory: persist conversation turns to JSON and summarize old ones.
+
+Recent turns are replayed verbatim into the next run; once history grows past a
+threshold the oldest turns are folded into a rolling summary (one LLM call) that
+the prompt composer injects as a "conversation so far" layer.
+"""
+
+import json
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from litellm import completion
+
+from config import MODEL
+
+logger = logging.getLogger(__name__)
+
+SESSIONS_DIR = Path(__file__).resolve().parent.parent / ".sessions"
+MAX_RECENT_TURNS = 6
+KEEP_RECENT_TURNS = 4
+
+_SUMMARY_SYSTEM = (
+    "You maintain a running summary of a conversation between a user and an AI "
+    "assistant. Given the existing summary and additional turns, produce an updated "
+    "summary that preserves facts, decisions, and context needed to continue the "
+    "conversation. Reply with only the summary text."
+)
+
+
+@dataclass
+class Session:
+    """A named conversation: a rolling summary plus recent raw turns."""
+
+    session_id: str
+    summary: str = ""
+    turns: list[dict[str, str]] = field(default_factory=list)
+
+
+def session_path(session_id: str, sessions_dir: Path = SESSIONS_DIR) -> Path:
+    """Return the JSON file path for a session id."""
+    return sessions_dir / f"{session_id}.json"
+
+
+def load_session(session_id: str, sessions_dir: Path = SESSIONS_DIR) -> Session:
+    """Load a session from disk, or return an empty one if it does not exist."""
+    path = session_path(session_id, sessions_dir)
+    if not path.is_file():
+        return Session(session_id=session_id)
+    data = json.loads(path.read_text())
+    return Session(
+        session_id=session_id,
+        summary=data.get("summary", ""),
+        turns=data.get("turns", []),
+    )
+
+
+def save_session(session: Session, sessions_dir: Path = SESSIONS_DIR) -> None:
+    """Write a session to disk as JSON, creating the sessions directory."""
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "session_id": session.session_id,
+        "summary": session.summary,
+        "turns": session.turns,
+    }
+    session_path(session.session_id, sessions_dir).write_text(
+        json.dumps(payload, indent=2)
+    )
+
+
+def append_turn(session: Session, role: str, content: str) -> None:
+    """Append a single conversation turn to the session."""
+    session.turns.append({"role": role, "content": content})
+
+
+def _summarize(summary: str, turns: list[dict[str, str]]) -> str:
+    """Fold ``turns`` into an updated running summary via one LLM call."""
+    conversation = "\n".join(f"{turn['role']}: {turn['content']}" for turn in turns)
+    user = f"Existing summary:\n{summary or '(none)'}\n\nNew turns:\n{conversation}"
+    response = completion(
+        model=MODEL,
+        messages=[
+            {"role": "system", "content": _SUMMARY_SYSTEM},
+            {"role": "user", "content": user},
+        ],
+    )
+    return response.choices[0].message.content or summary
+
+
+def maybe_summarize(
+    session: Session,
+    max_turns: int = MAX_RECENT_TURNS,
+    keep: int = KEEP_RECENT_TURNS,
+) -> None:
+    """Fold the oldest turns into the summary once history grows too long.
+
+    Keeps the most recent ``keep`` turns raw; everything older is summarized. A
+    no-op while ``len(turns) <= max_turns``.
+    """
+    if len(session.turns) <= max_turns:
+        return
+    folded = session.turns[:-keep]
+    session.summary = _summarize(session.summary, folded)
+    session.turns = session.turns[-keep:]
+    logger.info(
+        "memory: session=%s folded %d turns into summary, kept %d",
+        session.session_id,
+        len(folded),
+        keep,
+    )
