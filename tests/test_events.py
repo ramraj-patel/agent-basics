@@ -1,5 +1,6 @@
 """Event-emission tests: the loop emits the right events in order, with usage."""
 
+import json
 from collections.abc import Iterator
 from typing import Any
 
@@ -14,6 +15,9 @@ from agent.events import (
     ToolEnd,
     ToolStart,
     TurnStart,
+    Usage,
+    event_name,
+    event_to_data,
 )
 
 
@@ -125,3 +129,37 @@ def test_emits_run_end_on_max_turns(monkeypatch: pytest.MonkeyPatch) -> None:
     assert isinstance(run_end, RunEnd)
     assert run_end.stop_reason == "max_turns"
     assert run_end.turns_used == 2
+
+
+def test_event_name_maps_each_event_class() -> None:
+    usage = Usage(1, 2, 3)
+    cases: list[tuple[Event, str]] = [
+        (RunStart(model="m", max_turns=3, prompt="p"), "run_start"),
+        (TurnStart(turn=0), "turn_start"),
+        (LlmEnd(turn=0, usage=usage, has_tool_calls=True), "llm_end"),
+        (ToolStart(turn=0, tool="get_time"), "tool_start"),
+        (ToolEnd(turn=0, tool="get_time", is_error=False, elapsed_ms=1.0), "tool_end"),
+        (
+            RunEnd(
+                turns_used=1, stop_reason="final", usage_total=usage, elapsed_ms=2.0
+            ),
+            "run_end",
+        ),
+    ]
+    for event, expected in cases:
+        assert event_name(event) == expected
+
+
+def test_event_to_data_serializes_nested_usage_to_json() -> None:
+    event = RunEnd(
+        turns_used=2, stop_reason="final", usage_total=Usage(5, 3, 8), elapsed_ms=4.5
+    )
+    data = event_to_data(event)
+    assert data == {
+        "turns_used": 2,
+        "stop_reason": "final",
+        "usage_total": {"prompt": 5, "completion": 3, "total": 8},
+        "elapsed_ms": 4.5,
+    }
+    round_tripped = json.loads(json.dumps(data))
+    assert round_tripped["usage_total"]["total"] == 8

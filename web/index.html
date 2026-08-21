@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>agent-basic</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #0f1117;
+        --panel: #171a23;
+        --border: #262b38;
+        --text: #e6e8ee;
+        --muted: #9aa3b2;
+        --accent: #6ea8fe;
+        --tool: #f0b866;
+        --error: #ff6b6b;
+        --ok: #6ee7a8;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto,
+          sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      header {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 16px;
+      }
+      header p {
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      main {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 20px;
+        display: grid;
+        gap: 16px;
+      }
+      .controls {
+        display: grid;
+        gap: 10px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      label {
+        color: var(--muted);
+        font-size: 12px;
+        min-width: 64px;
+      }
+      input,
+      textarea {
+        width: 100%;
+        background: var(--bg);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font: inherit;
+      }
+      textarea {
+        min-height: 72px;
+        resize: vertical;
+      }
+      button {
+        background: var(--accent);
+        color: #0b1020;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: transparent;
+        color: var(--muted);
+        border: 1px solid var(--border);
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .status {
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px;
+      }
+      .panel h2 {
+        margin: 0 0 10px;
+        font-size: 13px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      #timeline {
+        display: grid;
+        gap: 6px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      .event {
+        display: flex;
+        gap: 8px;
+        padding: 4px 0;
+        border-bottom: 1px dashed var(--border);
+      }
+      .event .name {
+        min-width: 96px;
+        color: var(--accent);
+      }
+      .event.tool .name {
+        color: var(--tool);
+      }
+      .event.error .name {
+        color: var(--error);
+      }
+      .event.done .name {
+        color: var(--ok);
+      }
+      .event .detail {
+        color: var(--text);
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      #answer {
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .empty {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>agent-basic</h1>
+      <p>Stage 6 &middot; start or resume a session and watch the run stream live.</p>
+    </header>
+    <main>
+      <section class="controls">
+        <div class="row">
+          <label for="session">Session</label>
+          <input
+            id="session"
+            type="text"
+            placeholder="leave blank to start a new session"
+            autocomplete="off"
+          />
+          <button id="new" class="secondary" type="button">New</button>
+        </div>
+        <div class="row">
+          <label for="prompt">Prompt</label>
+        </div>
+        <textarea id="prompt" placeholder="Ask the agent to do something..."></textarea>
+        <div class="row">
+          <button id="send" type="button">Send</button>
+          <span id="status" class="status">idle</span>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Timeline</h2>
+        <div id="timeline"><span class="empty">No events yet.</span></div>
+      </section>
+
+      <section class="panel">
+        <h2>Answer</h2>
+        <div id="answer"><span class="empty">The final answer will appear here.</span></div>
+      </section>
+    </main>
+
+    <script>
+      const sessionInput = document.getElementById("session");
+      const promptInput = document.getElementById("prompt");
+      const sendButton = document.getElementById("send");
+      const newButton = document.getElementById("new");
+      const statusEl = document.getElementById("status");
+      const timelineEl = document.getElementById("timeline");
+      const answerEl = document.getElementById("answer");
+
+      newButton.addEventListener("click", () => {
+        sessionInput.value = "";
+        sessionInput.focus();
+      });
+      sendButton.addEventListener("click", send);
+      promptInput.addEventListener("keydown", (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key === "Enter") send();
+      });
+
+      function setRunning(running) {
+        sendButton.disabled = running;
+        statusEl.textContent = running ? "running..." : "idle";
+      }
+
+      function clearTimeline() {
+        timelineEl.replaceChildren();
+        answerEl.replaceChildren(
+          Object.assign(document.createElement("span"), {
+            className: "empty",
+            textContent: "The final answer will appear here.",
+          })
+        );
+      }
+
+      function addRow(kind, name, detail) {
+        const row = document.createElement("div");
+        row.className = "event " + kind;
+        const nameEl = document.createElement("span");
+        nameEl.className = "name";
+        nameEl.textContent = name;
+        const detailEl = document.createElement("span");
+        detailEl.className = "detail";
+        detailEl.textContent = detail;
+        row.append(nameEl, detailEl);
+        timelineEl.append(row);
+        row.scrollIntoView({ block: "nearest" });
+      }
+
+      // Turn each lifecycle event's data into a compact one-line summary.
+      function summarize(name, data) {
+        switch (name) {
+          case "run_start":
+            return `model=${data.model} max_turns=${data.max_turns}`;
+          case "turn_start":
+            return `turn ${data.turn}`;
+          case "llm_end":
+            return `turn ${data.turn} tokens=${data.usage.total} tool_calls=${data.has_tool_calls}`;
+          case "tool_start":
+            return `${data.tool} args=${JSON.stringify(data.args)}`;
+          case "tool_end":
+            return `${data.tool} is_error=${data.is_error} elapsed_ms=${Math.round(
+              data.elapsed_ms
+            )}`;
+          case "run_end":
+            return `stop=${data.stop_reason} turns_used=${data.turns_used} tokens=${data.usage_total.total}`;
+          default:
+            return JSON.stringify(data);
+        }
+      }
+
+      function kindFor(name) {
+        if (name === "tool_start" || name === "tool_end") return "tool";
+        if (name === "error") return "error";
+        if (name === "done") return "done";
+        return "";
+      }
+
+      function showAnswer(data) {
+        answerEl.textContent = data.answer || "(no answer)";
+        addRow("done", "done", `tokens=${data.usage ? data.usage.total : 0}`);
+        if (data.session_id) sessionInput.value = data.session_id;
+      }
+
+      // Parse one raw SSE frame ("event: X\ndata: {...}") and render it.
+      function handleFrame(frame) {
+        let name = "message";
+        const dataLines = [];
+        for (const line of frame.split("\n")) {
+          if (line.startsWith("event:")) name = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+        }
+        let data = {};
+        try {
+          data = JSON.parse(dataLines.join("\n"));
+        } catch (_error) {
+          data = { raw: dataLines.join("\n") };
+        }
+        if (name === "done") showAnswer(data);
+        else if (name === "error") addRow("error", "error", data.message || "error");
+        else addRow(kindFor(name), name, summarize(name, data));
+      }
+
+      async function send() {
+        const prompt = promptInput.value.trim();
+        if (!prompt) return;
+        const sessionId = sessionInput.value.trim() || null;
+        clearTimeline();
+        setRunning(true);
+        try {
+          const response = await fetch("/chat/stream", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt, session_id: sessionId }),
+          });
+          if (!response.ok || !response.body) {
+            addRow("error", "error", `HTTP ${response.status}`);
+            return;
+          }
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let index;
+            while ((index = buffer.indexOf("\n\n")) !== -1) {
+              const frame = buffer.slice(0, index);
+              buffer = buffer.slice(index + 2);
+              if (frame.trim()) handleFrame(frame);
+            }
+          }
+        } catch (error) {
+          addRow("error", "error", String(error));
+        } finally {
+          setRunning(false);
+        }
+      }
+    </script>
+  </body>
+</html>

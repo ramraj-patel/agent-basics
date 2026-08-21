@@ -97,7 +97,7 @@ Each run gets a scratch directory where the agent reads/writes files (`src/agent
 The loop emits lifecycle events (turn start/end, tool start/end, text deltas) so a CLI or UI can stream progress, and it accumulates token usage per turn for cost visibility.
 
 ### What to skip while learning
-`nexa-agent` also has an HTTP/SSE server (Fastify), MySQL + Redis, a BullMQ scheduler, cloud auth/proxy, and sandboxed OS users. None of that is needed to understand or run an agent. Ignore it until you have a reason.
+`nexa-agent` also has MySQL + Redis, a BullMQ scheduler, cloud auth/proxy, and sandboxed OS users. None of that is needed to understand or run an agent. Ignore it until you have a reason. (The HTTP/SSE server — originally in this "skip" list — is now implemented as **Stage 6** below: a thin FastAPI wrapper over the unchanged loop.)
 
 ---
 
@@ -153,6 +153,11 @@ Build in small, verifiable steps. Each stage is a runnable increment and (ideall
 **Teaches:** production-shaped concerns: safety, cost, and being able to *see* what the agent did.
 **Mirrors:** `nexa-agent`'s `subscribe()` event handling + `docs/tracing-and-evals-plan.md`.
 
+### Stage 6 — HTTP + streaming server + web page
+**Goal:** expose the agent over HTTP without touching the loop — a blocking `POST /chat`, a streaming `POST /chat/stream` (Server-Sent Events driven by the Stage 5 lifecycle events), session read routes backed by `agent/memory.py`, and one static page to start/resume a session and watch a run stream live.
+**Teaches:** bridging a blocking run to SSE (`asyncio.to_thread` + `asyncio.Queue` + `loop.call_soon_threadsafe`), a stable event wire contract, and reusing the CLI's orchestration from a server without duplicating it.
+**Mirrors:** `nexa-agent`'s `src/routes/chat.ts` SSE contract and `public/dev-playground` reader. See the "Run as a server (Stage 6)" section of the [README](../README.md).
+
 ```mermaid
 flowchart LR
   s0["Stage 0<br/>bare call"] --> s1["Stage 1<br/>tool loop"]
@@ -160,6 +165,7 @@ flowchart LR
   s2 --> s3["Stage 3<br/>skills"]
   s3 --> s4["Stage 4<br/>prompts + memory"]
   s4 --> s5["Stage 5<br/>guardrails + tracing"]
+  s5 --> s6["Stage 6<br/>HTTP + SSE server + web page"]
 ```
 
 ---

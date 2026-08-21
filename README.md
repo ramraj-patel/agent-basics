@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent (`nexa-agent`) but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **Stages 0–5 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+> Status: **Stages 0–6 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -167,6 +167,128 @@ uv run python -c "from agent.prompts import compose_system_prompt; print(compose
 The Level 0 tests double as executable documentation: `tests/test_loop.py` (the core
 loop), `tests/test_skills.py` (read-before-acting), and `tests/test_memory.py`
 (persistence + summarization).
+
+## Run as a server (Stage 6)
+
+The same agent is also exposed over HTTP — a blocking JSON endpoint, a streaming
+(SSE) endpoint driven by the Stage 5 lifecycle events, two session read routes, and
+one static page. The server reuses the loop, events, memory, and workspace
+**unchanged**; sessions still persist to `.sessions/<id>.json` and each request gets
+its own ephemeral workspace.
+
+```bash
+# Start the server (needs a live provider, same as the CLI)
+uv run python server.py
+# then open the web client:
+open http://127.0.0.1:8020        # macOS (or just visit the URL)
+```
+
+The page has a session-name box (leave it blank to start a fresh session), a prompt
+box, a live **timeline** that fills in as lifecycle events stream, and a
+**final-answer** panel. Prefix the command with `TRACING_ENABLED=1` to also export the
+run's span tree to Phoenix, exactly like the CLI.
+
+### Endpoints
+
+| Method & path | Body | Returns |
+| --- | --- | --- |
+| `GET /` | — | the web client (`web/index.html`) |
+| `POST /chat` | `{prompt, session_id?}` | `{session_id, answer, usage:{prompt,completion,total}}` |
+| `POST /chat/stream` | `{prompt, session_id?}` | `text/event-stream`: one frame per lifecycle event, terminated by a `done` frame |
+| `GET /sessions` | — | `[{session_id, turn_count, summary_present}]` (newest first) |
+| `GET /sessions/{id}` | — | `{session_id, summary, turns}` |
+
+`session_id` is optional on both chat routes; when omitted the server generates a
+fresh `web-<…>` id and returns it (the streaming route reports it in the `done` frame).
+
+### Streaming data flow
+
+`POST /chat/stream` runs the blocking agent in a threadpool and bridges its
+`on_event` callback to SSE through an `asyncio.Queue`, emitting `event:`/`data:`
+frames until a terminal `done` (or `error`) frame:
+
+```mermaid
+flowchart TD
+  browser["web/index.html<br/>fetch + SSE reader"] -->|"POST /chat/stream"| ep["/chat/stream handler"]
+  ep --> q["asyncio.Queue"]
+  ep -->|"asyncio.to_thread"| svc["service.run_prompt(prompt, session_id, on_event)"]
+  svc -->|"run_agent(on_event=...)"| loop["agent loop"]
+  loop -->|"events"| cb["on_event = loop.call_soon_threadsafe(q.put)"]
+  cb --> q
+  q --> gen["SSE generator: event:/data: frames"]
+  gen -->|"stream"| browser
+  svc -->|"final answer + usage"| doneev["enqueue done (or error)"]
+  doneev --> q
+```
+
+### curl
+
+```bash
+# Blocking: one JSON response
+curl -s http://127.0.0.1:8020/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"What time is it in UTC?"}'
+
+# Streaming: watch the raw SSE frames (ends with an `event: done` frame)
+curl -N http://127.0.0.1:8020/chat/stream \
+  -H 'Content-Type: application/json' \
+  -d '{"prompt":"What time is it in UTC?","session_id":"demo"}'
+
+# Read persisted sessions
+curl -s http://127.0.0.1:8020/sessions
+curl -s http://127.0.0.1:8020/sessions/demo
+```
+
+### Run everything together (UI + server + Phoenix)
+
+The **server hosts both the UI and the API** — there is no separate UI process to
+start. Phoenix is an optional, separate Docker container used only for tracing.
+
+**One-time setup**
+
+```bash
+uv sync                 # install deps (includes fastapi + uvicorn)
+cp .env.example .env    # then edit: set MODEL + provider credentials
+```
+
+**Just the server + UI** (no tracing)
+
+```bash
+uv run python server.py
+# open the web client at:
+open http://127.0.0.1:8020/     # macOS; or just visit the URL
+```
+
+**Full stack, with tracing into Phoenix** — start Phoenix first, then run the
+server with tracing enabled (see [Tracing (Stage 5)](#tracing-stage-5) for the full
+Phoenix lifecycle):
+
+```bash
+# terminal 1 — tracing backend (Docker); UI at http://localhost:6006
+docker compose up -d phoenix
+
+# terminal 2 — server + UI, tracing on for this run
+TRACING_ENABLED=1 uv run python server.py
+#   open http://127.0.0.1:8020/  -> run a prompt, watch the live timeline + answer
+#   open http://localhost:6006/  -> watch the agent.run -> turn -> llm/tool span tree
+```
+
+Instead of the per-run prefix you can persist tracing in `.env`
+(`TRACING_ENABLED=1` and `PHOENIX_OTLP_ENDPOINT=http://localhost:6006/v1/traces`).
+
+**Stop / reset**
+
+```bash
+# Ctrl-C stops the server (single process, binds 127.0.0.1:8020, no auth)
+docker compose stop phoenix     # pause Phoenix (keeps traces)
+rm -rf .sessions/               # clear persisted session memory (shared with the CLI)
+```
+
+Tracing is **opt-in and fail-open**: with `TRACING_ENABLED` unset the tracer is a
+no-op, and even when enabled the batch exporter silently drops spans if Phoenix is
+down — a stopped or missing container never breaks a run. The CLI (`main.py`) and the
+server share the same `.sessions/<id>.json` store, so a session started on one is
+visible to the other.
 
 ## Develop & validate
 

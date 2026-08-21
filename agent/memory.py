@@ -9,6 +9,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from litellm import completion
 
@@ -71,6 +72,33 @@ def save_session(session: Session, sessions_dir: Path = SESSIONS_DIR) -> None:
 def append_turn(session: Session, role: str, content: str) -> None:
     """Append a single conversation turn to the session."""
     session.turns.append({"role": role, "content": content})
+
+
+def list_sessions(sessions_dir: Path = SESSIONS_DIR) -> list[dict[str, Any]]:
+    """List saved sessions newest-first: id, turn count, and whether a summary exists.
+
+    Read-only companion to ``load_session``: scans ``sessions_dir`` for ``*.json``
+    and returns one summary row per session, ordered by file modification time
+    (most recently written first). Returns ``[]`` when no sessions exist.
+    """
+    if not sessions_dir.is_dir():
+        return []
+    files = sorted(
+        sessions_dir.glob("*.json"),
+        key=lambda path: path.stat().st_mtime,
+        reverse=True,
+    )
+    sessions: list[dict[str, Any]] = []
+    for path in files:
+        data = json.loads(path.read_text())
+        sessions.append(
+            {
+                "session_id": data.get("session_id", path.stem),
+                "turn_count": len(data.get("turns", [])),
+                "summary_present": bool(data.get("summary", "")),
+            }
+        )
+    return sessions
 
 
 def _summarize(summary: str, turns: list[dict[str, str]]) -> str:

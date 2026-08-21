@@ -8,7 +8,7 @@ broken subscriber can never break an agent run.
 
 import logging
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -108,3 +108,28 @@ def fan_out(callbacks: Sequence[EventCallback]) -> EventCallback:
                 logger.exception("event subscriber failed for %s", type(event).__name__)
 
     return _dispatch
+
+
+_EVENT_WIRE_NAMES: dict[type[Event], str] = {
+    RunStart: "run_start",
+    TurnStart: "turn_start",
+    LlmEnd: "llm_end",
+    ToolStart: "tool_start",
+    ToolEnd: "tool_end",
+    RunEnd: "run_end",
+}
+
+
+def event_name(event: Event) -> str:
+    """Return the snake_case wire name for an event (the SSE ``event:`` line)."""
+    try:
+        return _EVENT_WIRE_NAMES[type(event)]
+    except KeyError:
+        raise ValueError(
+            f"no wire name for event type {type(event).__name__}"
+        ) from None
+
+
+def event_to_data(event: Event) -> dict[str, Any]:
+    """Serialize an event's fields to a JSON-ready dict (nested ``Usage`` included)."""
+    return asdict(event)
