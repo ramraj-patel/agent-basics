@@ -14,77 +14,25 @@ An agent is a small `while` loop around one LLM call:
 
 Everything else — tools, skills, prompts, workspace, memory, evals — is scaffolding around that loop. Full walkthrough in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
-## Documentation index
+## Quick start
 
-| Doc | What it covers |
-| --- | --- |
-| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–5). Start here. |
-| [docs/GUIDELINES.md](docs/GUIDELINES.md) | PEP-based coding standards, tooling, and safety guardrails. |
-| [docs/EVALS.md](docs/EVALS.md) | How to measure quality: staged evals (smoke tests → LLM-as-judge → Phoenix experiments) and tracing. |
-| [docs/HANDOFF.md](docs/HANDOFF.md) | "Start here" for the implementation session: first steps, build order, acceptance criteria. |
-
-## Prerequisites
-
-- **Python 3.11+**
-- **[uv](https://docs.astral.sh/uv/)** for environment and dependency management
-- **One LLM provider API key** (Anthropic, OpenAI, Google Gemini, or a local runtime like Ollama)
-
-## Setup
+**Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), and one LLM provider API key (Anthropic, OpenAI, Google Gemini, or a local runtime like Ollama).
 
 ```bash
-# 1. Install runtime + dev dependencies (from pyproject.toml / uv.lock)
+# 1. Install runtime + dev dependencies
 uv sync
 
-# 2. Configure your provider
-cp .env.example .env
-#   then edit .env
+# 2. Configure your provider (see "Choosing a provider" below for options)
+cp .env.example .env       # then edit .env: set MODEL + provider credentials
+
+# 3. Run the agent
+uv run python main.py "What time is it in UTC?"
 ```
 
-### Choosing a provider
-
-Provider selection is a single `MODEL` env var plus its matching credentials. The agent loop never changes.
-
-| Provider | `MODEL` value (example) | Credentials |
-| --- | --- | --- |
-| **Google Vertex AI** (current choice) | `vertex_ai/gemini-2.5-flash` | GCP service account / ADC (no API key) |
-| Anthropic | `anthropic/claude-sonnet-4-5` | `ANTHROPIC_API_KEY` |
-| OpenAI | `openai/gpt-4.1` | `OPENAI_API_KEY` |
-| Google AI Studio | `gemini/gemini-2.5-flash` | `GEMINI_API_KEY` |
-| Local (Ollama) | `ollama/llama3.1` | *(none; runs locally)* |
-
-> Note the two Google paths: `vertex_ai/...` uses GCP credentials (this project's choice); `gemini/...` is Google AI Studio and uses a plain `GEMINI_API_KEY`. They are not interchangeable.
-
-`.env.example` (planned, Vertex default) will look like:
-
-```dotenv
-# Current default: Google Vertex AI (no API key; uses GCP credentials).
-MODEL=vertex_ai/gemini-2.5-flash
-VERTEXAI_PROJECT=your-gcp-project-id
-VERTEXAI_LOCATION=us-east4
-GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json
-
-# To switch providers, change MODEL and set the matching key instead:
-# MODEL=anthropic/claude-sonnet-4-5
-# ANTHROPIC_API_KEY=
-# MODEL=openai/gpt-4.1
-# OPENAI_API_KEY=
-```
-
-### Vertex AI setup (current default)
-
-1. **Enable the Vertex AI API** (`aiplatform.googleapis.com`) in your GCP project.
-2. **Pick a location** — `us-east4` (matches the reference agent) or `us-central1`. Some newer Gemini models also accept `global`.
-3. **Ensure model access** — Gemini is available by default; Claude / other Model Garden models must be enabled in the Model Garden. Claude on Vertex uses `MODEL=vertex_ai/claude-sonnet-4@20250514`.
-4. **Authenticate** with one of:
-   - **Service account** (recommended for deploys): create a key with the **Vertex AI User** role (`roles/aiplatform.user`) and point `GOOGLE_APPLICATION_CREDENTIALS` at the JSON file; or
-   - **Application Default Credentials** (easiest for local dev): `gcloud auth application-default login` — then you can omit `GOOGLE_APPLICATION_CREDENTIALS`.
-
-LiteLLM reads `VERTEXAI_PROJECT`, `VERTEXAI_LOCATION`, and `GOOGLE_APPLICATION_CREDENTIALS` from the environment; no key file path is needed when using ADC.
-
-## Running
+## Running the CLI
 
 ```bash
-# One-shot prompt through the agent loop (ephemeral workspace + skills)
+# One-shot prompt (ephemeral workspace + skills)
 uv run python main.py "What time is it in UTC?"
 
 # Multi-turn: reuse a named session so the agent remembers earlier turns
@@ -98,7 +46,6 @@ task (progressive disclosure). The system prompt is composed from layered parts
 (base rules + skill index + environment + workspace files + conversation summary),
 and each run persists to a per-session JSON file under `.sessions/<name>.json`
 (gitignored): recent turns are replayed verbatim and older turns are summarized.
-Later stages add tracing — all documented in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ### How a run works
 
@@ -117,18 +64,17 @@ flowchart TD
   fold --> save["save_session -> JSON"]
 ```
 
-## Examples to try
+### Examples to try
 
 The agent logs a phase-prefixed timeline to stderr (`[TOOL_CALL]`, `[TOOL_RESPONSE]`,
 `[RESPONSE]`) plus a per-run token line (`[USAGE]`); the final answer is the last line.
 Remember the workspace is ephemeral per run, so file operations must happen within a
 single prompt — only the conversation persists across runs (via `--session`). Prefix any
 command with `TRACING_ENABLED=1` to also export the run's span tree to Phoenix (see
-"Tracing" above).
+[Tracing](#tracing-stage-5)).
 
 ```bash
 # A single tool call (watch for [TOOL_CALL] tool=get_time)
-uv run python main.py "What time is it in UTC?"
 uv run python main.py "What's the current UTC time, and how many minutes until the next hour?"
 
 # Skills (progressive disclosure): a read_skill call should appear before acting
@@ -157,9 +103,6 @@ uv run python main.py --session learn "What is my project called and its languag
 cat .sessions/learn.json      # inspect saved turns / rolling summary
 rm -rf .sessions/             # reset memory
 
-# Trace a run into Phoenix (after: docker compose up -d phoenix)
-TRACING_ENABLED=1 uv run python main.py "What time is it in UTC?"
-
 # Inspect the composed system prompt (no LLM call)
 uv run python -c "from agent.prompts import compose_system_prompt; print(compose_system_prompt(summary='(example)'))"
 ```
@@ -168,7 +111,7 @@ The Level 0 tests double as executable documentation: `tests/test_loop.py` (the 
 loop), `tests/test_skills.py` (read-before-acting), and `tests/test_memory.py`
 (persistence + summarization).
 
-## Run as a server (Stage 6)
+## Running the server (Stage 6)
 
 The same agent is also exposed over HTTP — a blocking JSON endpoint, a streaming
 (SSE) endpoint driven by the Stage 5 lifecycle events, two session read routes, and
@@ -176,17 +119,30 @@ one static page. The server reuses the loop, events, memory, and workspace
 **unchanged**; sessions still persist to `.sessions/<id>.json` and each request gets
 its own ephemeral workspace.
 
+The **server hosts both the UI and the API** — there is no separate UI process to
+start. The CLI (`main.py`) and the server share the same `.sessions/<id>.json` store,
+so a session started on one is visible to the other.
+
 ```bash
 # Start the server (needs a live provider, same as the CLI)
 uv run python server.py
-# then open the web client:
+# open the web client:
 open http://127.0.0.1:8020        # macOS (or just visit the URL)
 ```
 
 The page has a session-name box (leave it blank to start a fresh session), a prompt
 box, a live **timeline** that fills in as lifecycle events stream, and a
-**final-answer** panel. Prefix the command with `TRACING_ENABLED=1` to also export the
-run's span tree to Phoenix, exactly like the CLI.
+**final-answer** panel.
+
+To also export span trees to Phoenix, start the server with tracing enabled:
+
+```bash
+TRACING_ENABLED=1 uv run python server.py
+```
+
+Or persist tracing in `.env` (`TRACING_ENABLED=1` and
+`PHOENIX_OTLP_ENDPOINT=http://localhost:6006/v1/traces`). See
+[Tracing](#tracing-stage-5) for the full Phoenix setup.
 
 ### Endpoints
 
@@ -221,7 +177,7 @@ flowchart TD
   doneev --> q
 ```
 
-### curl
+### curl examples
 
 ```bash
 # Blocking: one JSON response
@@ -239,98 +195,6 @@ curl -s http://127.0.0.1:8020/sessions
 curl -s http://127.0.0.1:8020/sessions/demo
 ```
 
-### Run everything together (UI + server + Phoenix)
-
-The **server hosts both the UI and the API** — there is no separate UI process to
-start. Phoenix is an optional, separate Docker container used only for tracing.
-
-**One-time setup**
-
-```bash
-uv sync                 # install deps (includes fastapi + uvicorn)
-cp .env.example .env    # then edit: set MODEL + provider credentials
-```
-
-**Just the server + UI** (no tracing)
-
-```bash
-uv run python server.py
-# open the web client at:
-open http://127.0.0.1:8020/     # macOS; or just visit the URL
-```
-
-**Full stack, with tracing into Phoenix** — start Phoenix first, then run the
-server with tracing enabled (see [Tracing (Stage 5)](#tracing-stage-5) for the full
-Phoenix lifecycle):
-
-```bash
-# terminal 1 — tracing backend (Docker); UI at http://localhost:6006
-docker compose up -d phoenix
-
-# terminal 2 — server + UI, tracing on for this run
-TRACING_ENABLED=1 uv run python server.py
-#   open http://127.0.0.1:8020/  -> run a prompt, watch the live timeline + answer
-#   open http://localhost:6006/  -> watch the agent.run -> turn -> llm/tool span tree
-```
-
-Instead of the per-run prefix you can persist tracing in `.env`
-(`TRACING_ENABLED=1` and `PHOENIX_OTLP_ENDPOINT=http://localhost:6006/v1/traces`).
-
-**Stop / reset**
-
-```bash
-# Ctrl-C stops the server (single process, binds 127.0.0.1:8020, no auth)
-docker compose stop phoenix     # pause Phoenix (keeps traces)
-rm -rf .sessions/               # clear persisted session memory (shared with the CLI)
-```
-
-Tracing is **opt-in and fail-open**: with `TRACING_ENABLED` unset the tracer is a
-no-op, and even when enabled the batch exporter silently drops spans if Phoenix is
-down — a stopped or missing container never breaks a run. The CLI (`main.py`) and the
-server share the same `.sessions/<id>.json` store, so a session started on one is
-visible to the other.
-
-## Develop & validate
-
-Definition-of-done gate — run all four before every commit; all must be green:
-
-```bash
-uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest -q
-```
-
-All commands (setup, lint/type/test, run, evals):
-
-```bash
-# Setup
-uv sync                                  # install/refresh deps from uv.lock
-cp .env.example .env                     # then edit .env (see "Choosing a provider")
-
-# Lint / format / type-check (individually)
-uv run ruff check .                      # lint
-uv run ruff format .                     # auto-format (drop the "check" below to fix)
-uv run ruff format --check .             # verify formatting only
-uv run mypy .                            # strict type check
-
-# Tests (Level 0 — deterministic, no network)
-uv run pytest -q                         # everything
-uv run pytest tests/test_memory.py -v    # a single module (swap the path)
-
-# Run the agent (needs a live provider)
-uv run python main.py "What time is it in UTC?"
-uv run python main.py --session demo "My name is Sam."
-uv run python main.py --session demo "What is my name?"
-rm -rf .sessions/                        # clear all persisted session memory
-
-# Level 1 LLM-as-judge evals (needs a live provider)
-uv run python evals/run_level1.py
-JUDGE_MODEL=vertex_ai/gemini-2.5-pro uv run python evals/run_level1.py
-```
-
-`evals/run_level1.py` runs each case in `evals/dataset.jsonl` through the agent and
-scores the trajectory (tool selection, invocation, faithfulness, correctness) with an
-LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
-[docs/EVALS.md](docs/EVALS.md) for the eval levels.
-
 ## Tracing (Stage 5)
 
 Every run emits a phase-prefixed timeline and a per-run token-usage line to stderr
@@ -346,15 +210,16 @@ docker compose up -d phoenix
 #    TRACING_ENABLED=1
 #    PHOENIX_OTLP_ENDPOINT=http://localhost:6006/v1/traces
 
-# 3. Run the agent, then refresh the Phoenix UI
+# 3. Run the agent (CLI or server), then refresh the Phoenix UI
 uv run python main.py "What time is it in UTC?"
+# or: TRACING_ENABLED=1 uv run python server.py
 ```
+
+Each run produces the span tree `agent.run → agent.turn.N → llm.generate / tool.<name>`.
 
 Tracing is **opt-in and fail-open**: with `TRACING_ENABLED` unset the tracer is a no-op,
 and even when enabled the batch exporter silently drops spans if Phoenix is down — a
-missing or stopped container never breaks a run. Each run produces the span tree
-`agent.run → agent.turn.N → llm.generate / tool.<name>`. See [docs/EVALS.md](docs/EVALS.md)
-for the tracing/eval levels.
+missing or stopped container never breaks a run.
 
 ### Starting / stopping Phoenix
 
@@ -375,6 +240,87 @@ docker compose down -v           # also delete the volume — wipes all stored t
 
 When Phoenix is stopped, just run the agent without `TRACING_ENABLED` (or leave it set —
 spans are harmlessly dropped) and rely on the stderr `[USAGE]`/phase timeline instead.
+
+## Choosing a provider
+
+Provider selection is a single `MODEL` env var plus its matching credentials. The agent loop never changes.
+
+| Provider | `MODEL` value (example) | Credentials |
+| --- | --- | --- |
+| **Google Vertex AI** (current choice) | `vertex_ai/gemini-2.5-flash` | GCP service account / ADC (no API key) |
+| Anthropic | `anthropic/claude-sonnet-4-5` | `ANTHROPIC_API_KEY` |
+| OpenAI | `openai/gpt-4.1` | `OPENAI_API_KEY` |
+| Google AI Studio | `gemini/gemini-2.5-flash` | `GEMINI_API_KEY` |
+| Local (Ollama) | `ollama/llama3.1` | *(none; runs locally)* |
+
+> Note the two Google paths: `vertex_ai/...` uses GCP credentials (this project's choice); `gemini/...` is Google AI Studio and uses a plain `GEMINI_API_KEY`. They are not interchangeable.
+
+`.env.example` shows the Vertex default:
+
+```dotenv
+# Current default: Google Vertex AI (no API key; uses GCP credentials).
+MODEL=vertex_ai/gemini-2.5-flash
+VERTEXAI_PROJECT=your-gcp-project-id
+VERTEXAI_LOCATION=us-east4
+GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json
+
+# To switch providers, change MODEL and set the matching key instead:
+# MODEL=anthropic/claude-sonnet-4-5
+# ANTHROPIC_API_KEY=
+# MODEL=openai/gpt-4.1
+# OPENAI_API_KEY=
+```
+
+### Vertex AI setup (current default)
+
+1. **Enable the Vertex AI API** (`aiplatform.googleapis.com`) in your GCP project.
+2. **Pick a location** — `us-east4` or `us-central1`. Some newer Gemini models also accept `global`.
+3. **Ensure model access** — Gemini is available by default; Claude / other Model Garden models must be enabled in the Model Garden. Claude on Vertex uses `MODEL=vertex_ai/claude-sonnet-4@20250514`.
+4. **Authenticate** with one of:
+   - **Service account** (recommended for deploys): create a key with the **Vertex AI User** role (`roles/aiplatform.user`) and point `GOOGLE_APPLICATION_CREDENTIALS` at the JSON file; or
+   - **Application Default Credentials** (easiest for local dev): `gcloud auth application-default login` — then you can omit `GOOGLE_APPLICATION_CREDENTIALS`.
+
+LiteLLM reads `VERTEXAI_PROJECT`, `VERTEXAI_LOCATION`, and `GOOGLE_APPLICATION_CREDENTIALS` from the environment; no key file path is needed when using ADC.
+
+## Develop & validate
+
+Definition-of-done gate — run all four before every commit; all must be green:
+
+```bash
+uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest -q
+```
+
+Individual commands:
+
+```bash
+uv run ruff check .                      # lint
+uv run ruff format .                     # auto-format
+uv run ruff format --check .             # verify formatting only
+uv run mypy .                            # strict type check
+uv run pytest -q                         # all tests (Level 0 — deterministic, no network)
+uv run pytest tests/test_memory.py -v    # a single module
+```
+
+### Level 1 evals (LLM-as-judge)
+
+```bash
+uv run python evals/run_level1.py
+JUDGE_MODEL=vertex_ai/gemini-2.5-pro uv run python evals/run_level1.py
+```
+
+`evals/run_level1.py` runs each case in `evals/dataset.jsonl` through the agent and
+scores the trajectory (tool selection, invocation, faithfulness, correctness) with an
+LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
+[docs/EVALS.md](docs/EVALS.md) for the eval levels.
+
+## Documentation
+
+| Doc | What it covers |
+| --- | --- |
+| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–6). Start here. |
+| [docs/GUIDELINES.md](docs/GUIDELINES.md) | PEP-based coding standards, tooling, and safety guardrails. |
+| [docs/EVALS.md](docs/EVALS.md) | How to measure quality: staged evals (smoke tests → LLM-as-judge → Phoenix experiments) and tracing. |
+| [docs/HANDOFF.md](docs/HANDOFF.md) | "Start here" for the implementation session: first steps, build order, acceptance criteria. |
 
 ## Why provider-agnostic + Phoenix?
 
