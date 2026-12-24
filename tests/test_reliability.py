@@ -1,0 +1,350 @@
+"""Stage 7 reliability tests: runs survive bad tool calls and provider errors."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from litellm.exceptions import (
+    AuthenticationError,
+    BadRequestError,
+    ContextWindowExceededError,
+    RateLimitError,
+    ServiceUnavailableError,
+    Timeout,
+)
+
+import server
+from agent import loop, memory, providers, service
+from agent.events import Event, RunEnd, ToolEnd
+from agent.providers import ProviderError, ProviderErrorKind
+from agent.tools import MAX_OUTPUT_CHARS, build_tools, cap_output
+
+
+class _Message:
+    """A stand-in for LiteLLM's message, including its ``model_dump`` shape."""
+
+    def __init__(
+        self, content: str | None = None, call: tuple[str, str] | None = None
+    ) -> None:
+        self.content = content
+        self.tool_calls = None
+        if call is not None:
+            function = SimpleNamespace(name=call[0], arguments=call[1])
+            self.tool_calls = [SimpleNamespace(id="c1", function=function)]
+
+    def model_dump(self) -> dict[str, Any]:
+        calls = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {
+                    "name": call.function.name,
+                    "arguments": call.function.arguments,
+                },
+            }
+            for call in self.tool_calls or []
+        ]
+        return {
+            "role": "assistant",
+            "content": self.content,
+            "tool_calls": calls or None,
+        }
+
+
+class _Model:
+    """A scripted ``completion()``: returns messages, raises exceptions."""
+
+    def __init__(self, *script: _Message | Exception) -> None:
+        self.script = list(script)
+        self.requests: list[dict[str, Any]] = []
+
+    def __call__(self, **kwargs: Any) -> Any:
+        self.requests.append({**kwargs, "messages": list(kwargs["messages"])})
+        step = self.script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return SimpleNamespace(choices=[SimpleNamespace(message=step)])
+
+
+def _error(kind: type[Exception]) -> Exception:
+    return kind("raw provider detail", model="m", llm_provider="p")  # type: ignore[call-arg]
+
+
+@pytest.fixture(autouse=True)
+def _no_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(providers, "RETRY_DELAY_S", 0)
+
+
+# --- bad tool calls -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("no_such_tool", "{}"),
+        ("bash", '{"command": '),
+        ("bash", '["ls"]'),
+        ("read", "{}"),
+        ("read", '{"path": "blob.bin"}'),
+    ],
+    ids=["unknown-tool", "malformed-json", "non-object", "missing-arg", "binary-read"],
+)
+def test_bad_tool_call_becomes_error_result_and_run_continues(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, arguments: str
+) -> None:
+    (tmp_path / "blob.bin").write_bytes(b"\xff\xfe\x00")
+    model = _Model(_Message(call=(name, arguments)), _Message("recovered"))
+    monkeypatch.setattr(loop, "completion", model)
+    events: list[Event] = []
+
+    answer = loop.run_agent("x", tools=build_tools(tmp_path), on_event=events.append)
+
+    assert answer == "recovered"
+    result = model.requests[1]["messages"][-1]
+    assert result["role"] == "tool"
+    assert result["content"].startswith("error:")
+    assert [e.is_error for e in events if isinstance(e, ToolEnd)] == [True]
+
+
+@pytest.mark.parametrize("arguments", ['{"command": ', '["ls"]'])
+def test_replayed_tool_call_arguments_are_always_a_json_object(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, arguments: str
+) -> None:
+    """LiteLLM re-parses past arguments, so bad ones would crash the next call."""
+    model = _Model(_Message(call=("bash", arguments)), _Message("ok"))
+    monkeypatch.setattr(loop, "completion", model)
+
+    loop.run_agent("x", tools=build_tools(tmp_path))
+
+    replayed = model.requests[1]["messages"][-2]["tool_calls"][0]["function"]
+    assert json.loads(replayed["arguments"]) == {}
+
+
+# --- tool output ----------------------------------------------------------
+
+
+def test_cap_output_leaves_short_text_alone() -> None:
+    text = "a" * MAX_OUTPUT_CHARS
+    assert cap_output(text) == text
+
+
+def test_cap_output_keeps_both_ends_and_says_what_was_cut() -> None:
+    text = "START" + "x" * (MAX_OUTPUT_CHARS * 2) + "END"
+
+    capped = cap_output(text)
+
+    assert capped.startswith("START")
+    assert capped.endswith("END")
+    assert f"{len(text) - MAX_OUTPUT_CHARS} characters omitted" in capped
+    assert len(capped) < MAX_OUTPUT_CHARS + 200
+
+
+def test_large_tool_output_is_capped_before_reaching_the_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "big.txt").write_text("x" * (MAX_OUTPUT_CHARS * 3))
+    model = _Model(_Message(call=("read", '{"path": "big.txt"}')), _Message("ok"))
+    monkeypatch.setattr(loop, "completion", model)
+
+    loop.run_agent("x", tools=build_tools(tmp_path))
+
+    content = model.requests[1]["messages"][-1]["content"]
+    assert "characters omitted" in content
+    assert len(content) < MAX_OUTPUT_CHARS + 200
+
+
+def test_bash_reports_nonzero_exit_even_with_output(tmp_path: Path) -> None:
+    result = build_tools(tmp_path)["bash"].run(command="echo partial; exit 3")
+    assert "partial" in result
+    assert "(exit 3)" in result
+
+
+def test_bash_success_output_has_no_exit_note(tmp_path: Path) -> None:
+    assert build_tools(tmp_path)["bash"].run(command="echo fine") == "fine\n"
+
+
+# --- turn limit -----------------------------------------------------------
+
+
+def test_model_is_warned_only_before_its_last_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    call = ("get_time", "{}")
+    model = _Model(_Message(call=call), _Message(call=call), _Message("best effort"))
+    monkeypatch.setattr(loop, "completion", model)
+
+    answer = loop.run_agent("x", max_turns=3)
+
+    assert answer == "best effort"
+    warned = [
+        {"role": "user", "content": loop.LAST_TURN_WARNING} in request["messages"]
+        for request in model.requests
+    ]
+    assert warned == [False, False, True]
+
+
+def test_exhausted_run_is_not_saved_as_an_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def always_calls_tool(**_kwargs: Any) -> Any:
+        message = _Message(call=("get_time", "{}"))
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(loop, "completion", always_calls_tool)
+
+    service.run_prompt("x", "exhausted", sessions_dir=tmp_path)
+
+    assert memory.load_session("exhausted", tmp_path).turns == []
+
+
+# --- provider errors ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "kind"),
+    [
+        (RateLimitError, ProviderErrorKind.RATE_LIMIT),
+        (Timeout, ProviderErrorKind.TIMEOUT),
+        (ServiceUnavailableError, ProviderErrorKind.SERVER_ERROR),
+        (ContextWindowExceededError, ProviderErrorKind.CONTEXT_LENGTH),
+        (AuthenticationError, ProviderErrorKind.AUTH),
+        (BadRequestError, ProviderErrorKind.INVALID_REQUEST),
+        (RuntimeError, ProviderErrorKind.UNKNOWN),
+    ],
+)
+def test_classifies_provider_errors(
+    error: type[Exception], kind: ProviderErrorKind
+) -> None:
+    exc = RuntimeError("x") if error is RuntimeError else _error(error)
+    assert providers.classify(exc) is kind
+
+
+def test_anthropic_low_credit_is_an_access_error() -> None:
+    """Anthropic reports an empty credit balance as a 400 invalid request."""
+    exc = BadRequestError(
+        "AnthropicException - Your credit balance is too low to access the "
+        "Anthropic API.",
+        model="m",
+        llm_provider="anthropic",
+    )
+    assert providers.classify(exc) is ProviderErrorKind.AUTH
+
+
+def test_vertex_permission_denied_is_an_access_error() -> None:
+    """LiteLLM reports Vertex 403s (e.g. a spend cap) as BadRequestError."""
+    exc = BadRequestError(
+        'Vertex_aiException - {"error": {"code": 403, "status": "PERMISSION_DENIED"}}',
+        model="m",
+        llm_provider="vertex_ai",
+    )
+    assert providers.classify(exc) is ProviderErrorKind.AUTH
+
+
+@pytest.mark.parametrize("error", [RateLimitError, Timeout, ServiceUnavailableError])
+def test_transient_error_is_retried_once(
+    monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    model = _Model(_error(error), _Message("ok"))
+    monkeypatch.setattr(loop, "completion", model)
+
+    assert loop.run_agent("x") == "ok"
+    assert len(model.requests) == 2
+    assert model.requests[0]["timeout"] == providers.REQUEST_TIMEOUT_S
+
+
+@pytest.mark.parametrize(
+    ("script", "attempts"),
+    [
+        ([RateLimitError, RateLimitError], 2),
+        ([AuthenticationError], 1),
+        ([ContextWindowExceededError], 1),
+    ],
+)
+def test_unrecovered_error_ends_run_with_run_end(
+    monkeypatch: pytest.MonkeyPatch, script: list[type[Exception]], attempts: int
+) -> None:
+    model = _Model(*[_error(kind) for kind in script])
+    monkeypatch.setattr(loop, "completion", model)
+    events: list[Event] = []
+
+    with pytest.raises(ProviderError) as caught:
+        loop.run_agent("x", on_event=events.append)
+
+    assert len(model.requests) == attempts
+    assert "raw provider detail" not in str(caught.value)
+    ends = [e for e in events if isinstance(e, RunEnd)]
+    assert [e.stop_reason for e in ends] == ["error"]
+    assert events[-1] is ends[0]
+
+
+def test_failed_summary_does_not_lose_the_answer(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    turns = [{"role": "user", "content": str(i)} for i in range(6)]
+    memory.save_session(memory.Session("s", turns=turns), tmp_path)
+    monkeypatch.setattr(loop, "completion", _Model(_Message("the answer")))
+    monkeypatch.setattr(memory, "completion", _Model(_error(AuthenticationError)))
+
+    answer, _usage = service.run_prompt("q", "s", sessions_dir=tmp_path)
+
+    assert answer == "the answer"
+    saved = memory.load_session("s", tmp_path)
+    assert len(saved.turns) == 8
+    assert saved.turns[-1]["content"] == "the answer"
+
+
+# --- session ids and HTTP -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "session_id", ["../x", "a/b", "/etc/x", "", ".hidden", "x\n", "a" * 101]
+)
+def test_unsafe_session_id_is_rejected(tmp_path: Path, session_id: str) -> None:
+    with pytest.raises(memory.InvalidSessionIdError):
+        memory.session_path(session_id, tmp_path)
+
+
+@pytest.mark.parametrize("session_id", ["default", "web-mt37jpli-s6ef", "a_b.1"])
+def test_normal_session_id_is_accepted(tmp_path: Path, session_id: str) -> None:
+    assert memory.session_path(session_id, tmp_path).parent == tmp_path
+
+
+@pytest.fixture
+def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
+    monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path / "sessions")
+    return TestClient(server.app)
+
+
+@pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
+def test_http_rejects_unsafe_session_id(
+    client: TestClient, tmp_path: Path, path: str
+) -> None:
+    response = client.post(path, json={"prompt": "x", "session_id": "../escaped"})
+    assert response.status_code == 422
+    assert not (tmp_path / "escaped.json").exists()
+
+
+def test_http_session_detail_rejects_unsafe_id(client: TestClient) -> None:
+    assert client.get("/sessions/.hidden").status_code == 422
+
+
+def test_http_reports_provider_failure(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "completion", _Model(_error(AuthenticationError)))
+    response = client.post("/chat", json={"prompt": "x"})
+    assert response.status_code == 502
+    assert "raw provider detail" not in response.text
+
+
+def test_stream_reports_provider_failure_after_run_end(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(loop, "completion", _Model(_error(AuthenticationError)))
+    text = client.post("/chat/stream", json={"prompt": "x"}).text
+    names = [line for line in text.splitlines() if line.startswith("event:")]
+    assert names[-2:] == ["event: run_end", "event: error"]
+    assert "raw provider detail" not in text

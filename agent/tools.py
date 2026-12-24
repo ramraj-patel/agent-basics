@@ -16,6 +16,17 @@ from agent.safety import (
 )
 
 DEFAULT_BASH_TIMEOUT = 30
+MAX_OUTPUT_CHARS = 30_000
+
+
+def cap_output(text: str) -> str:
+    """Cut long tool output from the middle, stating how much was removed."""
+    omitted = len(text) - MAX_OUTPUT_CHARS
+    if omitted <= 0:
+        return text
+    half = MAX_OUTPUT_CHARS // 2
+    notice = f"[... {omitted} characters omitted; request a smaller part ...]"
+    return f"{text[:half]}\n{notice}\n{text[-half:]}"
 
 
 class Tool:
@@ -118,7 +129,11 @@ def _make_bash(root: Path, timeout: int = DEFAULT_BASH_TIMEOUT) -> Callable[...,
         except subprocess.TimeoutExpired:
             return f"error: command timed out after {timeout}s"
         output = completed.stdout + completed.stderr
-        return output if output else f"(exit {completed.returncode}, no output)"
+        if not output:
+            return f"(exit {completed.returncode}, no output)"
+        if completed.returncode != 0:
+            return f"{output.rstrip()}\n(exit {completed.returncode})"
+        return output
 
     return _bash
 

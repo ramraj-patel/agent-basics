@@ -1,10 +1,9 @@
-"""Shared orchestration for the HTTP endpoints: run one prompt with session memory.
+"""Shared orchestration: run one prompt with session memory.
 
-Factors the body of [main.py](../main.py) so the blocking ``POST /chat`` and the
-streaming ``POST /chat/stream`` share exactly one run path. Adds a session-id
+The CLI, the blocking ``POST /chat`` and the streaming ``POST /chat/stream`` share
+exactly one run path. Adds a session-id
 generator for fresh web sessions and a per-session lock so concurrent requests
-against the same ``.sessions/<id>.json`` cannot interleave their writes. Unlike
-the CLI, ``run_prompt`` returns ``(answer, usage)`` instead of logging the answer.
+against the same ``.sessions/<id>.json`` cannot interleave their writes.
 """
 
 import random
@@ -64,16 +63,18 @@ def _session_lock(session_id: str) -> threading.Lock:
         return lock
 
 
-class _UsageCollector:
-    """Capture the run's total token usage from the terminal ``RunEnd`` event."""
+class _OutcomeCollector:
+    """Capture the run's usage and stop reason from the terminal ``RunEnd`` event."""
 
     def __init__(self) -> None:
         self.total = Usage()
+        self.stop_reason = ""
 
     def __call__(self, event: Event) -> None:
-        """Record the summed usage once the run finishes."""
+        """Record the outcome once the run finishes."""
         if isinstance(event, RunEnd):
             self.total = event.usage_total
+            self.stop_reason = event.stop_reason
 
 
 def run_prompt(
@@ -84,16 +85,17 @@ def run_prompt(
 ) -> tuple[str, Usage]:
     """Run one prompt through the agent with session memory; return (answer, usage).
 
-    Mirrors [main.py](../main.py) (load the session, compose the prompt inside an
-    ephemeral workspace, run the loop, persist the turns) but is reusable by both
-    HTTP endpoints. The caller's ``on_event`` is fanned out alongside the default
-    logging / usage / opt-in tracing subscribers so a streaming client sees the
-    same lifecycle events; a tiny inline collector captures the run's total token
-    usage. A per-session lock serializes writes to the session file.
+    Loads the session, composes the prompt inside an ephemeral workspace, runs the
+    loop, and persists the turns. Only a finished answer is saved: a run that hits
+    its turn limit leaves the session unchanged.
+
+    The caller's ``on_event`` is fanned out alongside the default logging / usage /
+    opt-in tracing subscribers so a streaming client sees the same lifecycle events.
+    A per-session lock serializes writes to the session file.
     """
     with _session_lock(session_id):
         session = load_session(session_id, sessions_dir)
-        collector = _UsageCollector()
+        collector = _OutcomeCollector()
         subscribers: list[EventCallback] = [
             LoggingSubscriber(),
             UsageTracker(),
@@ -121,8 +123,9 @@ def run_prompt(
                 on_event=emit,
             )
 
-        append_turn(session, "user", prompt)
-        append_turn(session, "assistant", answer)
-        maybe_summarize(session)
-        save_session(session, sessions_dir)
+        if collector.stop_reason == "final":
+            append_turn(session, "user", prompt)
+            append_turn(session, "assistant", answer)
+            maybe_summarize(session)
+            save_session(session, sessions_dir)
         return answer, collector.total
