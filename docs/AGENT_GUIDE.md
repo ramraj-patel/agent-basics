@@ -208,7 +208,7 @@ Build in small, verifiable steps. Each stage is a runnable increment and (ideall
 **Teaches:** grounding, and why an eval without evidence cannot measure faithfulness.
 
 ### Stage 9 — Isolation
-**Goal:** run `bash`/`read`/`write`/`edit` in a container that holds no secrets.
+**Goal:** run `bash` in a container that holds no secrets. `read`/`write`/`edit` stay outside it, limited to regular files in the workspace.
 - Mount only the run's workspace; pass an explicit, minimal environment.
 - No network by default; set CPU, memory, process and time limits.
 - Kill leftover processes after each command, and refuse to run if the sandbox is unavailable.

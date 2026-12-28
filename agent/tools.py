@@ -1,10 +1,9 @@
 """Tools the agent can call: get_time plus workspace-bound bash/read/write/edit."""
 
 import re
-import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pydantic import BaseModel
@@ -15,6 +14,7 @@ from agent.safety import (
     assert_safe_command,
     resolve_safe_path,
 )
+from agent.sandbox import WORKDIR, run_command
 
 DEFAULT_BASH_TIMEOUT = 30
 MAX_OUTPUT_CHARS = 30_000
@@ -130,31 +130,38 @@ def _make_bash(root: Path, timeout: int = DEFAULT_BASH_TIMEOUT) -> Callable[...,
             assert_safe_command(command)
         except BlockedCommandError as exc:
             return f"error: {exc}"
-        try:
-            completed = subprocess.run(
-                command,
-                shell=True,
-                cwd=root,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
+        result = run_command(root, command, timeout)
+        if result.timed_out:
+            return (
+                f"error: command timed out after {timeout}s\n{result.output}".rstrip()
             )
-        except subprocess.TimeoutExpired:
-            return f"error: command timed out after {timeout}s"
-        output = completed.stdout + completed.stderr
-        if not output:
-            return f"(exit {completed.returncode}, no output)"
-        if completed.returncode != 0:
-            return f"{output.rstrip()}\n(exit {completed.returncode})"
-        return output
+        if not result.output:
+            return f"(exit {result.exit_code}, no output)"
+        if result.exit_code != 0:
+            return f"{result.output.rstrip()}\n(exit {result.exit_code})"
+        return result.output
 
     return _bash
+
+
+def _resolve_file(root: Path, path: str) -> Path:
+    """Resolve a tool's path to a regular (or new) file inside the workspace.
+
+    Commands see the workspace as ``WORKDIR``, so that prefix is accepted. Anything
+    but a regular file is refused: reading a named pipe would block forever.
+    """
+    if PurePosixPath(path).is_relative_to(WORKDIR):
+        path = str(PurePosixPath(path).relative_to(WORKDIR))
+    target = resolve_safe_path(root, path)
+    if target.exists() and not target.is_file():
+        raise SafetyError(f"{path!r} is not a regular file")
+    return target
 
 
 def _make_read(root: Path) -> Callable[..., str]:
     def _read(path: str) -> str:
         try:
-            return resolve_safe_path(root, path).read_text()
+            return _resolve_file(root, path).read_text()
         except (SafetyError, OSError) as exc:
             return f"error: {exc}"
 
@@ -164,7 +171,7 @@ def _make_read(root: Path) -> Callable[..., str]:
 def _make_write(root: Path) -> Callable[..., str]:
     def _write(path: str, content: str) -> str:
         try:
-            target = resolve_safe_path(root, path)
+            target = _resolve_file(root, path)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content)
         except (SafetyError, OSError) as exc:
@@ -177,7 +184,7 @@ def _make_write(root: Path) -> Callable[..., str]:
 def _make_edit(root: Path) -> Callable[..., str]:
     def _edit(path: str, old: str, new: str) -> str:
         try:
-            target = resolve_safe_path(root, path)
+            target = _resolve_file(root, path)
             original = target.read_text()
             if old not in original:
                 return f"error: {old!r} not found in {path}"
@@ -197,7 +204,8 @@ def build_tools(
         get_time,
         Tool(
             "bash",
-            "Run a shell command inside the workspace.",
+            "Run a shell command in the workspace. It runs in a container with no "
+            "network, and nothing it starts keeps running afterwards.",
             BashArgs,
             _make_bash(root, bash_timeout),
         ),

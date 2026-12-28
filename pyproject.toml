@@ -36,3 +36,4 @@ strict = true
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+markers = ["docker: runs real containers; skipped when Docker is unavailable"]

@@ -25,6 +25,7 @@ from agent.memory import (
 from agent.observers import LoggingSubscriber, UsageTracker
 from agent.prompts import compose_system_prompt
 from agent.results import archive_results, results_index, write_results
+from agent.sandbox import ensure_available
 from agent.skills import build_skill_tool
 from agent.tools import build_tools
 from agent.tracing import build_tracer
@@ -94,7 +95,11 @@ def run_prompt(
     The caller's ``on_event`` is fanned out alongside the default logging / usage /
     opt-in tracing subscribers so a streaming client sees the same lifecycle events.
     A per-session lock serializes writes to the session file.
+
+    Raises ``SandboxUnavailableError`` before any model call when commands cannot be
+    run in a container.
     """
+    ensure_available()
     with _session_lock(session_id):
         session = load_session(session_id, sessions_dir)
         collector = _OutcomeCollector()
