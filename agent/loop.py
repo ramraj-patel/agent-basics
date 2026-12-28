@@ -107,11 +107,11 @@ def _run_tool(
         args = _parse_args(raw_args)
     except ValueError:
         args = {}
-    if trace is not None:
-        trace.append({"turn": turn, "tool": name, "args": args})
     start = time.perf_counter()
     emit(ToolStart(turn=turn, tool=name, args=args))
     result = _execute(registry, name, raw_args)
+    if trace is not None:
+        trace.append({"turn": turn, "tool": name, "args": args, "output": result})
     emit(
         ToolEnd(
             turn=turn,
@@ -139,7 +139,7 @@ def run_agent(
     model is warned before its last turn (if it has more than one) so it can answer
     with what it has. When a
     ``trace`` list is passed, each tool call is appended to it as
-    ``{"turn", "tool", "args"}`` so callers (e.g. evals) can inspect the
+    ``{"turn", "tool", "args", "output"}`` so callers (e.g. evals) can inspect the
     trajectory. ``history`` holds prior conversation turns to replay before the
     new prompt (multi-turn memory). ``on_event`` receives lifecycle events for
     logging, usage tracking, and tracing; the loop itself stays free of those

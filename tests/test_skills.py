@@ -117,4 +117,6 @@ def test_agent_reads_selected_skill_before_answering(
     result = loop.run_agent("count words in report.txt", tools=tools, trace=trace)
 
     assert result == "Here is the word count."
-    assert trace == [{"turn": 0, "tool": "read_skill", "args": {"name": "word-count"}}]
+    assert [(call["tool"], call["args"]) for call in trace] == [
+        ("read_skill", {"name": "word-count"})
+    ]

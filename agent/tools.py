@@ -19,12 +19,12 @@ DEFAULT_BASH_TIMEOUT = 30
 MAX_OUTPUT_CHARS = 30_000
 
 
-def cap_output(text: str) -> str:
+def cap_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     """Cut long tool output from the middle, stating how much was removed."""
-    omitted = len(text) - MAX_OUTPUT_CHARS
+    omitted = len(text) - limit
     if omitted <= 0:
         return text
-    half = MAX_OUTPUT_CHARS // 2
+    half = limit // 2
     notice = f"[... {omitted} characters omitted; request a smaller part ...]"
     return f"{text[:half]}\n{notice}\n{text[-half:]}"
 
