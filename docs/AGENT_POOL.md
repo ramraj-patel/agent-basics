@@ -251,8 +251,9 @@ Each step ships and is tested on its own.
    *Check:* 100 concurrent runs create one provider.
 2. **Run limit (done).** `agent/limiter.py`: a slot per run, held until the run
    really ends, on a dedicated executor. A busy session gets 409, a full server
-   503, and shutdown waits for active runs. `/health` is not built yet. *Check:* with a limit of 2, a third concurrent request
-   gets 503, and a failed run gives its slot back.
+   503, and stopping waits for active runs. `/health` is not built yet.
+   *Check:* with a limit of 2, a third concurrent request gets 503, and a failed
+   run gives its slot back.
 3. **Database sessions.** Replace the JSON files. Replace the in-process session
    lock with ownership held in the database, so it works across containers. Give
    each run an ID and reject writes from a run that lost ownership.

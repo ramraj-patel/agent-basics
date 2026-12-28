@@ -5,11 +5,14 @@ its run, so freeing the slot then would let more runs start than the limit allow
 """
 
 import asyncio
+import logging
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, TypeVar
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 class SessionBusyError(Exception):
@@ -39,6 +42,8 @@ class RunLimiter:
         The session is claimed first, so a second message to it never takes a slot.
         Cancelling the returned future does not stop the run or free its slot.
         """
+        # Names that differ only by case share one file on macOS.
+        session_id = session_id.casefold()
         if session_id in self._sessions:
             raise SessionBusyError("This session is already running a message.")
         self._sessions.add(session_id)
@@ -56,7 +61,12 @@ class RunLimiter:
             self._sessions.discard(session_id)
             self._slots.release()
 
-        active = asyncio.get_running_loop().run_in_executor(self._pool, run)
+        try:
+            active = asyncio.get_running_loop().run_in_executor(self._pool, run)
+        except RuntimeError:  # no thread could be started
+            self._sessions.discard(session_id)
+            self._slots.release()
+            raise
         self._runs.add(active)
         active.add_done_callback(release)
         return asyncio.shield(active)
@@ -65,4 +75,8 @@ class RunLimiter:
         """Wait for active runs to end, up to ``timeout`` seconds."""
         if self._runs:
             await asyncio.wait(self._runs, timeout=timeout)
+        if self._runs:
+            logger.warning(
+                "[RESPONSE] stopping: %d run(s) still active", len(self._runs)
+            )
         self._pool.shutdown(wait=False)

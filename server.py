@@ -47,7 +47,9 @@ HOST = "127.0.0.1"
 PORT = 8020
 SLOT_WAIT_S = 3.0
 RETRY_AFTER_S = 5
-SHUTDOWN_WAIT_S = 10
+# On stop: first open requests get time to finish, then runs nobody is reading.
+OPEN_REQUEST_WAIT_S = 5
+SHUTDOWN_WAIT_S = 5
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
@@ -138,7 +140,8 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
     queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
     def on_event(event: Event) -> None:
-        loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
+        if not loop.is_closed():  # a run can outlive a stopped server
+            loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
 
     active = await _start_run(request.prompt, session_id, on_event)
 
@@ -204,12 +207,17 @@ def session_detail(
 app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Serve the app until stopped."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     logger.info("[REQUEST] serving agent-basic on http://%s:%d", HOST, PORT)
     uvicorn.run(
         "server:app",
         host=HOST,
         port=PORT,
-        timeout_graceful_shutdown=SHUTDOWN_WAIT_S,
+        timeout_graceful_shutdown=OPEN_REQUEST_WAIT_S,
     )
+
+
+if __name__ == "__main__":
+    main()

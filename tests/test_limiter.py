@@ -1,6 +1,7 @@
 """Run limit tests: refusing work cleanly, and never losing a slot."""
 
 import asyncio
+import logging
 import subprocess
 import sys
 import threading
@@ -105,13 +106,16 @@ def test_failed_runs_give_their_slots_back(runs: _Runs) -> None:
 def test_server_waits_for_a_run_nobody_is_reading(
     runs: _Runs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(server, "SHUTDOWN_WAIT_S", 5)
+    flushed_after: list[list[str]] = []
+    monkeypatch.setattr(
+        server, "flush_tracing", lambda: flushed_after.append(list(runs.completed))
+    )
     with TestClient(server.app, base_url="http://localhost") as client:
         limiter = server.app.state.limiter
         assert client.portal is not None
         client.portal.call(limiter.start, "a", lambda: runs("x", "a"))
         threading.Timer(0.3, runs.finish.set).start()
-    assert runs.completed == ["a"]
+    assert flushed_after == [["a"]], "traces are sent after the last run ends"
 
 
 def _limiter_test(test: Callable[[RunLimiter], Any], wait: float = 0.1) -> None:
@@ -170,15 +174,75 @@ def test_shutdown_stops_waiting_at_its_deadline() -> None:
     _limiter_test(test)
 
 
-@pytest.mark.parametrize("value", ["0", "-1", "many"])
-def test_bad_limit_setting_is_explained(value: str) -> None:
-    root = Path(__file__).resolve().parent.parent
-    env = {"MODEL": "m", "MAX_CONCURRENT_RUNS": value}
-    done = subprocess.run(
-        [sys.executable, "-c", "import config"],
-        cwd=root,
-        env=env,
+def _load_limit(value: str) -> subprocess.CompletedProcess[str]:
+    """Import config in a new process with ``value`` as the setting."""
+    return subprocess.run(
+        [sys.executable, "-c", "import config; print(config.MAX_CONCURRENT_RUNS)"],
+        cwd=Path(__file__).resolve().parent.parent,
+        env={"MODEL": "m", "MAX_CONCURRENT_RUNS": value},
         capture_output=True,
         text=True,
     )
-    assert "MAX_CONCURRENT_RUNS must be a whole number" in done.stderr
+
+
+@pytest.mark.parametrize(("value", "limit"), [("3", "3"), ("", "4")])
+def test_limit_setting_is_used(value: str, limit: str) -> None:
+    assert _load_limit(value).stdout.strip() == limit
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_bad_limit_setting_is_explained(value: str) -> None:
+    assert "MAX_CONCURRENT_RUNS must be a whole number" in _load_limit(value).stderr
+
+
+def test_names_that_share_a_session_file_share_one_run() -> None:
+    finish = threading.Event()
+
+    async def test(limiter: RunLimiter) -> None:
+        run = await limiter.start("Demo", lambda: finish.wait(10))
+        with pytest.raises(SessionBusyError):
+            await limiter.start("demo", lambda: None)
+        finish.set()
+        await run
+        assert await (await limiter.start("demo", lambda: "ok")) == "ok"
+
+    _limiter_test(test, wait=2)
+
+
+def test_run_that_cannot_start_gives_everything_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def test(limiter: RunLimiter) -> None:
+        def no_threads(*_: Any) -> Any:
+            raise RuntimeError("can't start new thread")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(limiter._pool, "submit", no_threads)
+            with pytest.raises(RuntimeError):
+                await limiter.start("a", lambda: None)
+        assert await (await limiter.start("a", lambda: "ok")) == "ok"
+
+    _limiter_test(test)
+
+
+def test_shutdown_reports_runs_it_left_behind(caplog: pytest.LogCaptureFixture) -> None:
+    finish = threading.Event()
+
+    async def test(limiter: RunLimiter) -> None:
+        await limiter.start("a", lambda: finish.wait(10))
+        await limiter.drain(timeout=0.1)
+        finish.set()
+
+    with caplog.at_level(logging.WARNING):
+        _limiter_test(test)
+    assert "1 run(s) still active" in caplog.text
+
+
+def test_server_stops_within_the_documented_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    options: dict[str, Any] = {}
+    monkeypatch.setattr("server.uvicorn.run", lambda _app, **kw: options.update(kw))
+    server.main()
+    assert options["timeout_graceful_shutdown"] + server.SHUTDOWN_WAIT_S <= 10
+    assert server.SLOT_WAIT_S <= 5, "a refused request is told soon"
