@@ -6,6 +6,7 @@ import sys
 
 from agent.memory import InvalidSessionIdError
 from agent.providers import ProviderError
+from agent.sandbox import SandboxUnavailableError
 from agent.service import run_prompt
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ def main() -> None:
         answer, _usage = run_prompt(args.prompt, args.session)
     except InvalidSessionIdError as exc:
         parser.error(str(exc))
-    except ProviderError as exc:
+    except (ProviderError, SandboxUnavailableError) as exc:
         logger.error("[RESPONSE] %s", exc)
         sys.exit(1)
     logger.info("%s", answer)

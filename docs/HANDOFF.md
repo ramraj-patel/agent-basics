@@ -4,7 +4,7 @@ This is the "start here" for the session that builds the code. It is self-contai
 
 ## Current state
 
-- **Stages 0–8 are implemented.** Next is **Stage 9**; the First steps below are kept as a record of the original setup.
+- **Stages 0–9 are implemented.** Next is **Stage 10**; the First steps below are kept as a record of the original setup.
 - Decisions already made: **Python 3.11+**, **provider-agnostic via LiteLLM**, **PEP-based standards enforced by Ruff + mypy**, **Phoenix for tracing/evals**.
 
 ## First steps (exact)
@@ -45,7 +45,7 @@ Do one stage per commit. A stage is "done" only when its acceptance check passes
 | **6 — HTTP + SSE server** | `server.py`, `agent/service.py`, `web/index.html` | `POST /chat/stream` streams lifecycle events and ends with a `done` frame |
 | **7 — Reliability** | error results, output cap, last-turn warning, provider retry, `session_id` validation | Unit tests: an unknown tool, malformed JSON, a missing argument and a binary read each return `error:` and the run continues; `RunEnd` fires on every exit; oversized output is cut with a notice; `../x` is rejected as a session id |
 | **8 — Evidence** | tool outputs in eval traces, archived tool results, failure eval cases | The judge receives tool outputs and fails an answer with an invented value; a follow-up can reopen an earlier tool result |
-| **9 — Isolation** | container-backed tools | Inside `bash`: host environment variables, files outside the workspace and the network are all unreachable; no sandbox means no run |
+| **9 — Isolation** | container-backed `bash` | Inside `bash`: host environment variables, files outside the workspace and the network are all unreachable; no sandbox means no run |
 | **10 — Scale** | shared resources, run limit, then DB / skills / RAG ([AGENT_POOL.md](AGENT_POOL.md)) | Past the limit, requests get 503 + `Retry-After`; concurrent sessions never see each other's data |
 
 ## Evals bring-up (see EVALS.md)

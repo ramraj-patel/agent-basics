@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **Stages 0–8 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page → reliability: tool errors, output caps, provider retries → evidence: judge sees tool outputs, results kept between turns). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+> Status: **Stages 0–9 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page → reliability: tool errors, output caps, provider retries → evidence: judge sees tool outputs, results kept between turns → isolation: commands run in a locked-down container). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -16,7 +16,7 @@ Everything else — tools, skills, prompts, workspace, memory, evals — is scaf
 
 ## Quick start
 
-**Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), and one LLM provider API key (Anthropic, OpenAI, Google Gemini, or a local runtime like Ollama).
+**Prerequisites:** Python 3.11+, [uv](https://docs.astral.sh/uv/), Docker, and one LLM provider API key (Anthropic, OpenAI, Google Gemini, or a local runtime like Ollama).
 
 ```bash
 # 1. Install runtime + dev dependencies
@@ -25,7 +25,10 @@ uv sync
 # 2. Configure your provider (see "Choosing a provider" below for options)
 cp .env.example .env       # then edit .env: set MODEL + provider credentials
 
-# 3. Run the agent
+# 3. Start Docker and get the sandbox image (once)
+docker pull python:3.11-slim
+
+# 4. Run the agent
 uv run python main.py "What time is it in UTC?"
 ```
 
@@ -56,11 +59,22 @@ so a follow-up can check what an earlier answer was based on. Skill guides and r
 of saved results are not kept. Results are stored as plain text, readable only by your
 user, and may contain anything a tool printed; delete the session file to remove them.
 
+### Command sandbox (Stage 9)
+
+Every `bash` command runs in its own Docker container, which is removed when the command
+ends. It sees only the run's workspace: no host environment variables, no other files,
+no network, and limits on memory, CPU, processes, time, output and workspace size.
+**Without Docker the agent refuses to run**, and losing Docker ends the run; it never
+falls back to running commands on your machine. `read`, `write` and `edit` run outside
+the container and accept only regular files inside the workspace. The command guard
+still catches obvious mistakes, but the container is the security boundary.
+
 ### How a run works
 
 ```mermaid
 flowchart TD
-  cli["main.py<br/>prompt + --session"] --> load["load_session(name)<br/>.sessions/name.json"]
+  cli["main.py<br/>prompt + --session"] --> check["Docker available?<br/>if not, stop"]
+  check --> load["load_session(name)<br/>.sessions/name.json"]
   load --> compose["compose_system_prompt<br/>base + skills + env + workspace<br/>+ earlier results + summary"]
   load --> hist["recent raw turns -> history"]
   compose --> run["run_agent(prompt, system, history=...)"]
@@ -97,7 +111,7 @@ uv run python main.py "Make a.txt, b.txt, c.txt each with a sentence, list them,
 uv run python main.py "Create notes.md with 3 bullets, then edit it to add a 4th, and print the final file."
 uv run python main.py "Write numbers 1-20 to nums.txt (one per line), then print only the even ones and their sum."
 
-# Data wrangling via bash (composes curl/jq/text tools)
+# Data wrangling via bash (composes Python and text tools)
 uv run python main.py "Create sales.csv with 5 rows (name,amount), then compute the total and the top row by amount."
 
 # Guardrails: both are refused/blocked (tool returns error:, span is is_error=True)
@@ -169,8 +183,9 @@ Or persist tracing in `.env` (`TRACING_ENABLED=1` and
 fresh `web-<…>` id and returns it (the streaming route reports it in the `done` frame).
 
 Errors: `422` for an invalid body or session id, `502` from `POST /chat` when the model
-provider fails (the streaming route sends an `error` frame instead), and `400` when the
-request is not addressed to `localhost` or `127.0.0.1`.
+provider fails, `503` when the sandbox is unavailable (the streaming route sends an
+`error` frame instead), and `400` when the request is not addressed to `localhost` or
+`127.0.0.1`.
 
 ### Streaming data flow
 
@@ -314,7 +329,8 @@ uv run ruff check .                      # lint
 uv run ruff format .                     # auto-format
 uv run ruff format --check .             # verify formatting only
 uv run mypy .                            # strict type check
-uv run pytest -q                         # all tests (Level 0 — deterministic, no network)
+uv run pytest -q                         # all tests (Level 0; includes real containers if Docker is up)
+uv run pytest -q -m "not docker"         # without Docker
 uv run pytest tests/test_memory.py -v    # a single module
 ```
 

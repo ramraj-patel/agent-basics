@@ -69,7 +69,7 @@ Key points that trip people up:
 The reference agent is a TypeScript service, but its agent loop is exactly the pattern above. These design choices are language-independent and worth copying. File references point at the TS source so you can see the original.
 
 ### 2.1 Few generic tools, not many specific ones
-It ships only four tools: `bash`, `read`, `write`, `edit` (`src/agent/tools.ts`). `bash` does the heavy lifting (`curl`, `jq`, date math). A handful of general primitives composes better than dozens of narrow tools and keeps the tool schema small (which the model reads on every call).
+It ships only four tools: `bash`, `read`, `write`, `edit` (`src/agent/tools.ts`). `bash` does the heavy lifting (`curl`, `jq`, date math; this project's sandbox has neither `curl` nor `jq`, and no network). A handful of general primitives composes better than dozens of narrow tools and keeps the tool schema small (which the model reads on every call).
 
 Four is a starting point, not a rule. Use `bash` + a skill for open-ended work; use a dedicated tool when a step needs validation, ownership or a transaction.
 
@@ -208,7 +208,7 @@ Build in small, verifiable steps. Each stage is a runnable increment and (ideall
 **Teaches:** grounding, and why an eval without evidence cannot measure faithfulness.
 
 ### Stage 9 — Isolation
-**Goal:** run `bash`/`read`/`write`/`edit` in a container that holds no secrets.
+**Goal:** run `bash` in a container that holds no secrets. `read`/`write`/`edit` stay outside it, limited to regular files in the workspace.
 - Mount only the run's workspace; pass an explicit, minimal environment.
 - No network by default; set CPU, memory, process and time limits.
 - Kill leftover processes after each command, and refuse to run if the sandbox is unavailable.

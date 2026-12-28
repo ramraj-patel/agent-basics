@@ -33,6 +33,7 @@ from agent.memory import (
     load_session,
 )
 from agent.providers import ProviderError
+from agent.sandbox import SandboxUnavailableError
 from agent.service import new_session_id, run_prompt
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,8 @@ async def chat(request: ChatRequest) -> dict[str, Any]:
         )
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except SandboxUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     return {
         "session_id": session_id,
         "answer": answer,
@@ -119,7 +122,7 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                     },
                 )
             )
-        except ProviderError as exc:
+        except (ProviderError, SandboxUnavailableError) as exc:
             queue.put_nowait(("error", {"message": str(exc)}))
         except Exception:
             logger.exception("[RESPONSE] stream run failed session=%s", session_id)

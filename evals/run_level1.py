@@ -17,6 +17,7 @@ from litellm import completion
 
 from agent.loop import run_agent
 from agent.prompts import compose_system_prompt
+from agent.sandbox import ensure_available
 from agent.skills import build_skill_tool
 from agent.tools import build_tools, cap_output
 from agent.workspace import Workspace
@@ -145,6 +146,7 @@ def is_pass(verdict: dict[str, Any]) -> bool:
 def main() -> None:
     """Run every dataset case, judge it, and log a pass/fail summary."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
+    ensure_available()
     cases = load_dataset()
     passed = 0
     for i, case in enumerate(cases):
