@@ -158,7 +158,12 @@ def test_event_to_data_serializes_nested_usage_to_json() -> None:
     assert data == {
         "turns_used": 2,
         "stop_reason": "final",
-        "usage_total": {"prompt": 5, "completion": 3, "total": 8},
+        "usage_total": {
+            "prompt": 5,
+            "completion": 3,
+            "total": 8,
+            "cached": 0,
+        },
         "elapsed_ms": 4.5,
     }
     round_tripped = json.loads(json.dumps(data))

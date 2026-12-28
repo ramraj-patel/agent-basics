@@ -16,11 +16,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Usage:
-    """Token counts for one LLM call, or a sum across calls."""
+    """Token counts for one LLM call, or a sum across calls.
+
+    ``cached`` is the part of ``prompt`` the provider read from its prompt cache.
+    """
 
     prompt: int = 0
     completion: int = 0
     total: int = 0
+    cached: int = 0
 
     def __add__(self, other: "Usage") -> "Usage":
         """Add two usages field-wise so callers can accumulate a run total."""
@@ -28,6 +32,7 @@ class Usage:
             prompt=self.prompt + other.prompt,
             completion=self.completion + other.completion,
             total=self.total + other.total,
+            cached=self.cached + other.cached,
         )
 
 

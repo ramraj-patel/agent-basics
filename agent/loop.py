@@ -46,10 +46,12 @@ def _usage_from_response(response: Any) -> Usage:
     usage = getattr(response, "usage", None)
     if usage is None:
         return Usage()
+    details = getattr(usage, "prompt_tokens_details", None)
     return Usage(
         prompt=int(getattr(usage, "prompt_tokens", 0) or 0),
         completion=int(getattr(usage, "completion_tokens", 0) or 0),
         total=int(getattr(usage, "total_tokens", 0) or 0),
+        cached=int(getattr(details, "cached_tokens", 0) or 0),
     )
 
 

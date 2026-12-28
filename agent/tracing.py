@@ -74,6 +74,9 @@ class SpanTracer:
                     "llm.token_count.completion", event.usage.completion
                 )
                 self._llm.set_attribute("llm.token_count.total", event.usage.total)
+                self._llm.set_attribute(
+                    "llm.token_count.prompt_details.cache_read", event.usage.cached
+                )
                 self._llm.set_attribute("llm.has_tool_calls", event.has_tool_calls)
                 self._llm.end()
                 self._llm = None

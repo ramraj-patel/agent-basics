@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **Stages 0–7 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page → reliability: tool errors, output caps, provider retries). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+> Status: **Stages 0–8 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page → reliability: tool errors, output caps, provider retries → evidence: judge sees tool outputs, results kept between turns). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -45,10 +45,11 @@ The agent has `get_time` plus workspace-scoped `bash`/`read`/`write`/`edit`, and
 task (progressive disclosure). The system prompt is composed from layered parts
 (base rules + skill index + environment + workspace files + earlier tool results +
 conversation summary),
-and each completed run persists to a per-session JSON file under
-`.sessions/<name>.json` (gitignored): recent turns are replayed verbatim and older
-turns are summarized. A run that fails or uses up its turns is not saved. Session
-names use 1–100 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+and each completed run persists to a per-session JSON file under `.sessions/<name>.json`
+(gitignored): recent turns are replayed verbatim and older turns are summarized, with
+"nothing found" conclusions marked as unverified. A run that fails or uses up its turns
+is not saved. Session names use 1–100 letters, digits, `.`, `_` or `-`, starting with a
+letter or digit.
 
 The session file also keeps the latest 20 tool results (up to 20,000 characters each for
 the arguments and the output). The next run gets them as files under `earlier_results/`,
@@ -160,7 +161,7 @@ Or persist tracing in `.env` (`TRACING_ENABLED=1` and
 | Method & path | Body | Returns |
 | --- | --- | --- |
 | `GET /` | — | the web client (`web/index.html`) |
-| `POST /chat` | `{prompt, session_id?}` | `{session_id, answer, usage:{prompt,completion,total}}` |
+| `POST /chat` | `{prompt, session_id?}` | `{session_id, answer, usage:{prompt,completion,total,cached}}` |
 | `POST /chat/stream` | `{prompt, session_id?}` | `text/event-stream`: one frame per lifecycle event, terminated by a `done` or `error` frame |
 | `GET /sessions` | — | `[{session_id, turn_count, summary_present}]` (newest first) |
 | `GET /sessions/{id}` | — | `{session_id, summary, turns}` |
@@ -213,7 +214,9 @@ curl -s http://127.0.0.1:8020/sessions/demo
 ## Tracing (Stage 5)
 
 Every run emits a phase-prefixed timeline and a per-run token-usage line to stderr
-(via the `[USAGE]` prefix) with no setup. To also see the run as a span tree, turn on
+(via the `[USAGE]` prefix) with no setup. `cached` is the part of the prompt the provider
+read from its cache; some providers, including Anthropic, cache only when a request asks
+for it, which this agent does not do yet. To also see the run as a span tree, turn on
 opt-in OpenTelemetry tracing into a local, Dockerized Phoenix:
 
 ```bash

@@ -57,11 +57,12 @@ class ChatRequest(BaseModel):
 
 
 def _usage_dict(usage: Any) -> dict[str, int]:
-    """Flatten a ``Usage`` into the wire shape ``{prompt, completion, total}``."""
+    """Flatten a ``Usage`` into ``{prompt, completion, total, cached}``."""
     return {
         "prompt": usage.prompt,
         "completion": usage.completion,
         "total": usage.total,
+        "cached": usage.cached,
     }
 
 

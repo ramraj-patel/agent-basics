@@ -59,7 +59,12 @@ def test_chat_returns_answer_and_usage(client: TestClient) -> None:
     body = response.json()
     assert body["session_id"] == "srv-chat"
     assert body["answer"] == "ok"
-    assert body["usage"] == {"prompt": 2, "completion": 3, "total": 5}
+    assert body["usage"] == {
+        "prompt": 2,
+        "completion": 3,
+        "total": 5,
+        "cached": 0,
+    }
 
 
 def test_chat_generates_session_id_when_absent(client: TestClient) -> None:

@@ -28,7 +28,12 @@ _SUMMARY_SYSTEM = (
     "You maintain a running summary of a conversation between a user and an AI "
     "assistant. Given the existing summary and additional turns, produce an updated "
     "summary that preserves facts, decisions, and context needed to continue the "
-    "conversation. Reply with only the summary text."
+    "conversation. The assistant's findings are claims, not facts. When one says that "
+    'something does not exist or was not found, start it with "Unverified:" and name '
+    "what was checked, so it is checked again before anyone relies on it. Keep that "
+    "mark in later summaries until a turn shows the finding is right or wrong. If the "
+    "check itself failed, say that it failed, not that nothing was found. Reply with "
+    "only the summary text."
 )
 
 
