@@ -42,14 +42,13 @@ uv run python main.py --session demo "What is my name?"
 
 The agent has `get_time` plus workspace-scoped `bash`/`read`/`write`/`edit`, and a
 `read_skill` tool: it reads the matching `skills/<name>/SKILL.md` before acting on a
-task (progressive disclosure). The system prompt is composed from layered parts
-(base rules + skill index + environment + workspace files + earlier tool results +
-conversation summary),
-and each completed run persists to a per-session JSON file under `.sessions/<name>.json`
-(gitignored): recent turns are replayed verbatim and older turns are summarized, with
-"nothing found" conclusions marked as unverified. A run that fails or uses up its turns
-is not saved. Session names use 1–100 letters, digits, `.`, `_` or `-`, starting with a
-letter or digit.
+task (progressive disclosure). The system prompt is composed from layered parts (base
+rules + skill index + environment + workspace files + earlier tool results +
+conversation summary), and each completed run persists to a per-session JSON file under
+`.sessions/<name>.json` (gitignored): recent turns are replayed verbatim and older turns
+are summarized, and the model is told to mark "nothing found" conclusions as unverified.
+A run that fails or uses up its turns is not saved. Session names use 1–100 letters,
+digits, `.`, `_` or `-`, starting with a letter or digit.
 
 The session file also keeps the latest 20 tool results (up to 20,000 characters each for
 the arguments and the output). The next run gets them as files under `earlier_results/`,

@@ -41,7 +41,7 @@ def test_span_tracer_builds_expected_span_tree() -> None:
         ToolStart(turn=0, tool="get_time", args={}),
         ToolEnd(turn=0, tool="get_time", is_error=False, elapsed_ms=1.0),
         TurnStart(turn=1),
-        LlmEnd(turn=1, usage=Usage(5, 3, 8), has_tool_calls=False),
+        LlmEnd(turn=1, usage=Usage(5, 3, 8, cached=4), has_tool_calls=False),
         RunEnd(
             turns_used=2,
             stop_reason="final",
@@ -60,3 +60,9 @@ def test_span_tracer_builds_expected_span_tree() -> None:
     assert run_span.attributes is not None
     assert run_span.attributes["agent.stop_reason"] == "final"
     assert run_span.attributes["agent.usage.total_tokens"] == 20
+
+    prefix = "llm.token_count."
+    llm_spans = [span.attributes or {} for span in spans if span.name == "llm.generate"]
+    assert [span[f"{prefix}prompt"] for span in llm_spans] == [10, 5]
+    cached = [span[f"{prefix}prompt_details.cache_read"] for span in llm_spans]
+    assert cached == [0, 4]
