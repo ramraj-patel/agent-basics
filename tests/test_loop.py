@@ -1,5 +1,7 @@
 """Loop control-flow tests using a stubbed completion() — no real LLM calls."""
 
+import copy
+import itertools
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
@@ -155,3 +157,31 @@ def test_only_anthropic_is_asked_to_cache_the_prompt(
     loop.run_agent("hi")
     assert sent[0].get("cache_control") == expected
     assert ("cache_control" in sent[0]) == (expected is not None)
+
+
+def test_later_turns_only_add_to_the_cached_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cache is reused only if everything sent before is sent again unchanged."""
+    sent: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        sent.append(copy.deepcopy(kwargs))
+        function = SimpleNamespace(name="get_time", arguments="{}")
+        calls = [SimpleNamespace(id=f"c{len(sent)}", function=function)]
+        message = SimpleNamespace(
+            content="ok",
+            tool_calls=calls if len(sent) < 3 else None,
+            model_dump=lambda: {"role": "assistant", "content": "ok"},
+        )
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    monkeypatch.setattr(loop, "completion", completion)
+    monkeypatch.setattr(loop, "MODEL", "anthropic/claude-opus-5-6")
+    loop.run_agent("hi", max_turns=3)
+
+    assert len(sent) == 3
+    assert all(call["cache_control"] == {"type": "ephemeral"} for call in sent)
+    for earlier, later in itertools.pairwise(sent):
+        assert later["tools"] == earlier["tools"]
+        assert later["messages"][: len(earlier["messages"])] == earlier["messages"]

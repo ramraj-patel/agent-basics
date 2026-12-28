@@ -97,6 +97,23 @@ def test_summarize_uses_completion(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result == "the summary"
 
 
+def test_summary_does_not_pay_to_cache_its_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def fake_completion(**kwargs: Any) -> Any:
+        sent.append(kwargs)
+        message = SimpleNamespace(content="ok")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(memory, "completion", fake_completion)
+    monkeypatch.setattr(memory, "MODEL", "anthropic/claude-opus-5-6")
+    memory._summarize("", [{"role": "user", "content": "x"}])
+
+    assert "cache_control" not in sent[0]
+
+
 def test_summary_rules_reach_the_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

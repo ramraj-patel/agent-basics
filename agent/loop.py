@@ -83,7 +83,8 @@ def _replayable(message: dict[str, Any]) -> dict[str, Any]:
 def _cache_request(model: str) -> dict[str, Any]:
     """Ask Anthropic to cache the prompt, so later turns re-read it cheaply.
 
-    Anthropic caches only on request. Other providers do not know this setting.
+    Anthropic caches only on request. Summaries and the eval judge do not ask:
+    each is a single call, so nothing would read the cache back.
     """
     if model.startswith("anthropic/"):
         return {"cache_control": {"type": "ephemeral"}}
