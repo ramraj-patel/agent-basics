@@ -16,6 +16,26 @@ You write the code yourself, one small stage at a time, then compare it with our
 
 ---
 
+## The course at a glance
+
+Each stage fixes a problem left by the one before it.
+
+| Stage | The problem | What you add |
+| --- | --- | --- |
+| 0. Call the model | You don't know what a model can do alone | One request and reply |
+| 1. The loop | A model can only write text | A loop that runs tools |
+| 2. Real tools | It cannot do useful work | Files and commands in a temporary folder |
+| 3. Skills | It does not know how your team works | Instructions it reads when needed |
+| 4. Prompts and memory | It forgets everything between runs | Saved and summarized conversations |
+| 5. See what it did | You cannot tell why it went wrong | Events, logs and token counts |
+| 6. A web server | Only you can use it | A web page with live progress |
+| 7. Survive failure | One error ends the whole run | Recovery and clear errors |
+| 8. Prove the answers | It can be confidently wrong | Quality tests with evidence |
+| 9. Lock it down | Its commands can reach everything you can | A sealed container |
+| 10. Several users at once | Too many runs slow everything down | A limit, shared connections and caching |
+
+---
+
 ## Before you start
 
 You need:
@@ -47,7 +67,7 @@ ANTHROPIC_API_KEY=your-key
 
 ### How to work through a stage
 
-1. **Read** the matching stage in the [Agent Guide](AGENT_GUIDE.md#4-staged-build-path).
+1. **Read** the problem, what, why and how, then the matching stage in the [Agent Guide](AGENT_GUIDE.md#4-staged-build-path).
 2. **Build** it without looking at our code.
 3. **Break** it with the experiment given. This is where most of the learning happens.
 4. **Answer** the check questions out loud, ideally to a teammate.
@@ -57,7 +77,7 @@ The file links open today's code, which has grown since the early stages. The na
 
 It works in the other direction too: the top of each source file names the stage that introduces it.
 
-To see this repo as it was at the end of a stage, run this inside a clone of it, with the commit from the stage's heading:
+Each stage's heading links to its commit, with links below it to browse the code and see the changes on GitHub. To run that version yourself, use the commit ID inside a clone of this repo:
 
 ```bash
 git worktree add ../reference-stage-1 6539b98
@@ -67,7 +87,15 @@ git worktree add ../reference-stage-1 6539b98
 
 ## Part 1: A working agent (Stages 0–2)
 
-### Stage 0: Call the model · `2301bdb`
+### Stage 0: Call the model · [`2301bdb`](https://github.com/ramraj-patel/agent-basics/commit/2301bdb)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/2301bdb)
+
+**The problem:** You want to use a model from your own code, and you need to know what it can and cannot do alone.
+
+- **What:** One request to a model, and one reply.
+- **Why:** Everything later is built from this single call. Knowing its limits explains why each later stage exists.
+- **How:** You send a list of messages, each with a role: `system` for your rules, `user` for the person, `assistant` for the model. The model returns the next message.
 
 **Build:** a script that sends one message to a model and prints the reply.
 
@@ -82,7 +110,15 @@ git worktree add ../reference-stage-1 6539b98
 **In our code:**
 - [`main.py`](../main.py): `main`
 
-### Stage 1: The loop · `6539b98`
+### Stage 1: The loop · [`6539b98`](https://github.com/ramraj-patel/agent-basics/commit/6539b98)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/6539b98) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/2301bdb...6539b98)
+
+**The problem:** A model can only write text. It cannot check the time, read a file or run anything, so it guesses or says it can't.
+
+- **What:** A loop that lets the model ask for a tool and use the result.
+- **Why:** This is what turns a chatbot into an agent: it can act, look at what happened and decide what to do next.
+- **How:** You send descriptions of your tools with the messages. The model replies with either an answer or a tool request. You run the tool, add the result to the messages and call the model again, until it answers or runs out of turns.
 
 This is the most important stage. Here is a complete agent. Read it line by line, then close it and write your own.
 
@@ -165,7 +201,15 @@ Save it as `agent.py` and run `uv run python agent.py "What time is it in UTC?"`
 - [`agent/tools.py`](../agent/tools.py): `Tool`, `get_time`, `default_tools`
 - [`tests/test_loop.py`](../tests/test_loop.py): `test_runs_tool_then_answers`, `test_enforces_max_turns`
 
-### Stage 2: Real tools · `20fc52d`
+### Stage 2: Real tools · [`20fc52d`](https://github.com/ramraj-patel/agent-basics/commit/20fc52d)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/20fc52d) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/6539b98...20fc52d)
+
+**The problem:** Telling the time is not useful work. Real tasks need files and commands, and those can damage your computer.
+
+- **What:** Tools to run commands and to read, write and edit files, inside a temporary folder.
+- **Why:** The agent can now do real tasks. The folder gives it somewhere to work, and the limits stop simple accidents.
+- **How:** Each run gets a new, empty folder. File tools check every path before touching it, commands have a time limit, and the folder is deleted at the end.
 
 **Build:** `bash`, `read`, `write` and `edit`, working in a temporary folder that is deleted after each run. Give commands a time limit, and refuse file paths outside the folder.
 
@@ -191,9 +235,15 @@ Save it as `agent.py` and run `uv run python agent.py "What time is it in UTC?"`
 
 ## Part 2: Knowledge, memory and a way to use it (Stages 3–6)
 
-### Stage 3: Skills · `6cc3d62`
+### Stage 3: Skills · [`6cc3d62`](https://github.com/ramraj-patel/agent-basics/commit/6cc3d62)
 
-A skill is a page of instructions the agent reads only when it needs it.
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/6cc3d62) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/20fc52d...6cc3d62)
+
+**The problem:** The agent does not know how your team does things. Putting every instruction in every request is slow and expensive, and important rules get lost.
+
+- **What:** Instruction pages the agent opens only when a task needs them.
+- **Why:** You can teach it many procedures while each request stays small, and anyone can add one without touching the code.
+- **How:** The system prompt holds one line per skill. When a request matches, the agent calls a tool to read the full page, then follows it.
 
 **Build:** a `skills/<name>/SKILL.md` folder, a short list of skills in the system prompt, and a tool that reads one. Write a skill for something your team does by hand.
 
@@ -201,14 +251,22 @@ A skill is a page of instructions the agent reads only when it needs it.
 
 **Break it:** remove the list from the prompt and repeat your request. Does the agent still find the skill?
 
-**Check:** why not put every skill in the prompt in full?
+**Check:** the agent chose the wrong skill. What would you change first?
 
 **In our code:**
 - [`agent/skills.py`](../agent/skills.py): `get_skill_index`, `read_skill`, `system_prompt_with_skills`
 - [`skills/word-count/SKILL.md`](../skills/word-count/SKILL.md)
 - [`tests/test_skills.py`](../tests/test_skills.py): `test_agent_reads_selected_skill_before_answering`
 
-### Stage 4: Prompts and memory · `89ea75f`
+### Stage 4: Prompts and memory · [`89ea75f`](https://github.com/ramraj-patel/agent-basics/commit/89ea75f)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/89ea75f) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/6cc3d62...89ea75f)
+
+**The problem:** Every run starts from nothing, so you cannot ask a follow-up question. If you simply keep everything, the conversation grows until it is slow, costly and too long for the model.
+
+- **What:** Saved conversations, summaries of the older parts, and a system prompt built from separate pieces.
+- **Why:** People can carry on where they left off, without paying to resend the whole history each time.
+- **How:** Before a run, load the session and add its summary and recent messages. After it, save the new messages and summarize the oldest ones if there are too many.
 
 **Build:** a system prompt assembled from parts, and conversations saved to a file by session name. Summarize old messages so the history does not grow forever.
 
@@ -225,7 +283,15 @@ A skill is a page of instructions the agent reads only when it needs it.
 - [`agent/memory.py`](../agent/memory.py): `load_session`, `save_session`, `maybe_summarize`
 - [`tests/test_memory.py`](../tests/test_memory.py): `test_maybe_summarize_folds_old_turns`
 
-### Stage 5: See what it did · `84e33f8`
+### Stage 5: See what it did · [`84e33f8`](https://github.com/ramraj-patel/agent-basics/commit/84e33f8)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/84e33f8) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/89ea75f...84e33f8)
+
+**The problem:** When an answer is wrong, slow or expensive, you cannot tell why. All you see is the final text.
+
+- **What:** A record of every turn, tool call and token count.
+- **Why:** You cannot fix or improve what you cannot see. Token counts also show what each run costs.
+- **How:** The loop announces what is happening as small events. Separate listeners turn them into log lines, token totals and optional traces.
 
 **Build:** events for the start and end of each run, turn and tool call. Use them to log progress and count tokens. Optionally, [view runs in Phoenix](../README.md#tracing-stage-5).
 
@@ -241,7 +307,15 @@ A skill is a page of instructions the agent reads only when it needs it.
 - [`agent/tracing.py`](../agent/tracing.py): `SpanTracer`
 - [`tests/test_events.py`](../tests/test_events.py): `test_emits_events_in_order_with_summed_usage`
 
-### Stage 6: A web server · `b8633ff`
+### Stage 6: A web server · [`b8633ff`](https://github.com/ramraj-patel/agent-basics/commit/b8633ff)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/b8633ff) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/84e33f8...b8633ff)
+
+**The problem:** Only someone with your code and a terminal can use the agent, and they see nothing until it finishes.
+
+- **What:** A web server and a page that shows progress live.
+- **Why:** Other people and programs can use it, and a long wait feels shorter when you can see it working.
+- **How:** The server calls the same function as the command line. The events from Stage 5 are sent to the browser as they happen, over one open connection.
 
 **Build:** `POST /chat`, a streaming version, and a simple page that shows progress live. Do not change the loop.
 
@@ -265,7 +339,15 @@ A skill is a page of instructions the agent reads only when it needs it.
 
 A demo works when everything goes right. These stages are about everything else.
 
-### Stage 7: Survive failure · `472c8f3`
+### Stage 7: Survive failure · [`472c8f3`](https://github.com/ramraj-patel/agent-basics/commit/472c8f3)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/472c8f3) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/b8633ff...472c8f3)
+
+**The problem:** One bad tool request, a huge output or a brief provider outage can end the whole run and waste the work done so far.
+
+- **What:** Clear handling for each kind of failure.
+- **Why:** Failures are normal in real use. A good agent recovers when it can, and explains itself when it can't.
+- **How:** Tool failures go back to the model as results it can react to. Long output is cut with a note, temporary provider errors get one retry, and every run reports how it ended.
 
 **Build:** return tool errors to the model instead of crashing. Cut very long output and say so. Warn the model before its last turn. Retry temporary provider errors once.
 
@@ -281,7 +363,15 @@ A demo works when everything goes right. These stages are about everything else.
 - [`agent/providers.py`](../agent/providers.py): `classify`, `call_model`
 - [`tests/test_reliability.py`](../tests/test_reliability.py): `test_bad_tool_call_becomes_error_result_and_run_continues`
 
-### Stage 8: Prove the answers · `41c45d4`
+### Stage 8: Prove the answers · [`41c45d4`](https://github.com/ramraj-patel/agent-basics/commit/41c45d4)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/41c45d4) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/472c8f3...41c45d4)
+
+**The problem:** An agent can sound certain and be wrong. Reading a few answers yourself does not tell you whether a change made it better or worse.
+
+- **What:** Tests for answer quality, and saved tool results that later answers can be checked against.
+- **Why:** You can change a prompt or a model and know what happened, instead of hoping. Invented facts are caught.
+- **How:** Run a fixed list of tasks. A second model call scores each answer against the tool results. Results are also saved with the session, so the agent can look back at them.
 
 **Build:** an eval: a list of tasks, and a second model call that scores each answer. Give that judge the tool results, not just the final answer. Include cases that go wrong, such as an empty search or a missing file.
 
@@ -299,7 +389,15 @@ A demo works when everything goes right. These stages are about everything else.
 - [`agent/results.py`](../agent/results.py): `archive_results`, `write_results`
 - [`tests/test_evals.py`](../tests/test_evals.py): `test_an_invented_value_fails_even_when_the_mean_passes`
 
-### Stage 9: Lock it down · `9783af9`
+### Stage 9: Lock it down · [`9783af9`](https://github.com/ramraj-patel/agent-basics/commit/9783af9)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/9783af9) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/41c45d4...9783af9)
+
+**The problem:** The agent can run any command as you. A mistake, or a hidden instruction in a file it reads, could reach your files, your keys and the internet.
+
+- **What:** A sealed container for every command.
+- **Why:** Safety no longer depends on the model behaving well. Even a harmful command has little to reach.
+- **How:** Each command runs in a new container with only the run's folder attached, no network, no secrets, and limits on time, memory and processes. The container is then removed.
 
 **Build:** run every command in a container that sees only the run's folder, with no network and none of your environment variables. If the container cannot start, refuse to run.
 
@@ -321,7 +419,15 @@ A demo works when everything goes right. These stages are about everything else.
 
 ## Part 4: Share it (Stage 10)
 
-### Stage 10: Several users at once · `e8ac617`
+### Stage 10: Several users at once · [`e8ac617`](https://github.com/ramraj-patel/agent-basics/commit/e8ac617)
+
+[Browse the code at this stage](https://github.com/ramraj-patel/agent-basics/tree/e8ac617) · [See everything this stage changed](https://github.com/ramraj-patel/agent-basics/compare/9783af9...e8ac617)
+
+**The problem:** If many people use it at once, runs compete for memory and processing power until everything slows down or fails.
+
+- **What:** Shared connections, a limit on active runs, and lower costs through caching.
+- **Why:** Turning away one request clearly is better than failing all of them slowly.
+- **How:** Create costly connections once and share them, but keep each run's data separate. A run must get a free place before it starts. Later turns reuse the part of the prompt the provider has already read.
 
 **Build:**
 - One shared connection for traces instead of one per run.
