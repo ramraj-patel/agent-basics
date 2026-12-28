@@ -3,6 +3,14 @@
 Uses an in-memory span exporter so no live Phoenix (or network) is required.
 """
 
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
@@ -10,6 +18,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 from opentelemetry.trace import set_span_in_context
 
+import server
+from agent import loop, service, tracing
 from agent.events import (
     LlmEnd,
     RunEnd,
@@ -66,3 +76,59 @@ def test_span_tracer_builds_expected_span_tree() -> None:
     assert [span[f"{prefix}prompt"] for span in llm_spans] == [10, 5]
     cached = [span[f"{prefix}prompt_details.cache_read"] for span in llm_spans]
     assert cached == [0, 4]
+
+
+@pytest.fixture
+def exporters(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[InMemorySpanExporter]]:
+    """Record every exporter the code creates, in place of the network one."""
+    created: list[InMemorySpanExporter] = []
+
+    def create(endpoint: str) -> InMemorySpanExporter:
+        created.append(InMemorySpanExporter())
+        return created[-1]
+
+    module = "opentelemetry.exporter.otlp.proto.http.trace_exporter"
+    monkeypatch.setattr(f"{module}.OTLPSpanExporter", create)
+    yield created
+    tracing.shutdown_tracing()
+
+
+def test_concurrent_runs_share_one_exporter(
+    exporters: list[InMemorySpanExporter],
+) -> None:
+    with ThreadPoolExecutor(20) as pool:
+        tracers = list(pool.map(lambda _: build_tracer(True, "http://x"), range(100)))
+
+    assert len(exporters) == 1
+    assert len({id(tracer) for tracer in tracers}) == 100, "span state is per run"
+
+
+def test_tracing_can_start_again_after_shutdown(
+    exporters: list[InMemorySpanExporter],
+) -> None:
+    build_tracer(True, "http://x")
+    tracing.shutdown_tracing()
+    tracing.shutdown_tracing()
+    build_tracer(True, "http://x")
+    assert len(exporters) == 2
+
+
+def test_server_sends_every_span_before_it_stops(
+    exporters: list[InMemorySpanExporter],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def answer(**_kwargs: Any) -> Any:
+        message = SimpleNamespace(content="ok", tool_calls=None, model_dump=dict)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    monkeypatch.setattr(loop, "completion", answer)
+    monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path)
+    monkeypatch.setattr(service, "TRACING_ENABLED", True)
+    with TestClient(server.app, base_url="http://localhost") as client:
+        for _ in range(3):
+            assert client.post("/chat", json={"prompt": "hi"}).status_code == 200
+
+    assert len(exporters) == 1
+    names = [span.name for span in exporters[0].get_finished_spans()]
+    assert names.count("agent.run") == 3

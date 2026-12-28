@@ -14,6 +14,7 @@ import json
 import logging
 import sys
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -35,6 +36,7 @@ from agent.memory import (
 from agent.providers import ProviderError
 from agent.sandbox import SandboxUnavailableError
 from agent.service import new_session_id, run_prompt
+from agent.tracing import shutdown_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +44,15 @@ HOST = "127.0.0.1"
 PORT = 8020
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
-app = FastAPI(title="agent-basic", version="0.6.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Close shared resources when the server stops."""
+    yield
+    await asyncio.to_thread(shutdown_tracing)
+
+
+app = FastAPI(title="agent-basic", version="0.6.0", lifespan=lifespan)
 # The agent runs shell commands, so refuse requests a web page could send by
 # pointing its own hostname at this machine (DNS rebinding).
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])

@@ -23,7 +23,7 @@ run_prompt()
   ├── _UsageCollector()       fresh instance
   ├── LoggingSubscriber()     fresh instance
   ├── UsageTracker()          fresh instance
-  ├── build_tracer()          new TracerProvider + BatchSpanProcessor
+  ├── build_tracer()          fresh SpanTracer on the shared provider
   ├── build_skill_tool()      glob skills/*/SKILL.md, build Tool
   ├── Workspace.create()      tempfile.mkdtemp()
   ├── build_tools()           5 Tool objects (closures over tmpdir)
@@ -31,8 +31,8 @@ run_prompt()
   └── run_agent()             fresh messages list, Usage accumulator
 ```
 
-After the run, the workspace is destroyed and nothing is reused across requests.
-(With tracing on, the per-request `TracerProvider` is not freed; see Section 3.)
+After the run, the workspace is destroyed. Only the tracer provider is reused
+across requests (step 1 of Section 6).
 
 This works today because every object is cheap: closures, dataclasses, small
 string concatenations. The bottleneck is the LLM API call (seconds), not object
@@ -128,10 +128,9 @@ synchronized), and benefit from reuse:
 - **Database connection pool** -- A bounded pool (e.g., asyncpg, SQLAlchemy
   pool) shared across all requests. Replaces the per-request file I/O for
   session storage.
-- **Tracer provider + batch span processor** -- `agent/tracing.py` already
-  creates a `TracerProvider` and `BatchSpanProcessor`. With tracing
-  on, that happens on every request, and each provider also registers an `atexit` hook, so a
-  long-running server accumulates them. It must be a singleton.
+- **Tracer provider + batch span processor** -- one per process, in
+  `agent/tracing.py` (done). Creating one per request left an exporter thread
+  behind each time.
 - **Skill registry** -- `SkillRegistry` holds the skill index, tool
   definitions, and guide content. Shared read-only; reloaded atomically (see
   Section 7).
@@ -244,9 +243,10 @@ needs a shared store and should wait until there is a real need.
 
 Each step ships and is tested on its own.
 
-1. **Shared resources.** Add `Resources`, create it at startup, and stop
-   building a `TracerProvider` per request. The CLI builds its own.
-   *Check:* 100 requests create one provider.
+1. **Shared tracer provider (done).** Created on the first traced run and closed
+   when the server or CLI stops. `Resources` waits until there is a second thing
+   to share.
+   *Check:* 100 concurrent runs create one provider.
 2. **Run limit.** Add the semaphore, dedicated executor, 503 response and
    graceful shutdown. *Check:* with a limit of 2, a third concurrent request
    gets 503, and a failed run gives its slot back.
