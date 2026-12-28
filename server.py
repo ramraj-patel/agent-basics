@@ -15,6 +15,7 @@ import logging
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -26,7 +27,8 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
 
-from agent.events import Event, event_name, event_to_data
+from agent.events import Event, EventCallback, Usage, event_name, event_to_data
+from agent.limiter import RunLimiter, ServerBusyError, SessionBusyError
 from agent.memory import (
     SESSION_ID_PATTERN,
     SESSIONS_DIR,
@@ -37,18 +39,27 @@ from agent.providers import ProviderError
 from agent.sandbox import SandboxUnavailableError
 from agent.service import new_session_id, run_prompt
 from agent.tracing import flush_tracing
+from config import MAX_CONCURRENT_RUNS
 
 logger = logging.getLogger(__name__)
 
 HOST = "127.0.0.1"
 PORT = 8020
+SLOT_WAIT_S = 3.0
+RETRY_AFTER_S = 5
+# On stop: first open requests get time to finish, then runs nobody is reading.
+OPEN_REQUEST_WAIT_S = 5
+SHUTDOWN_WAIT_S = 5
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Send buffered traces when the server stops; a run may still be finishing."""
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Own the run limiter; on stop, let runs finish and send buffered traces."""
+    limiter = RunLimiter(MAX_CONCURRENT_RUNS, SLOT_WAIT_S)
+    app.state.limiter = limiter
     yield
+    await limiter.drain(SHUTDOWN_WAIT_S)
     flush_tracing()
 
 
@@ -88,14 +99,28 @@ def index() -> FileResponse:
     return FileResponse(WEB_DIR / "index.html")
 
 
+async def _start_run(
+    prompt: str, session_id: str, on_event: EventCallback | None = None
+) -> asyncio.Future[tuple[str, Usage]]:
+    """Start a run in a free slot, or refuse with 409 (session) or 503 (server)."""
+    limiter: RunLimiter = app.state.limiter
+    run = partial(run_prompt, prompt, session_id, on_event, SESSIONS_DIR)
+    try:
+        return await limiter.start(session_id, run)
+    except SessionBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ServerBusyError as exc:
+        headers = {"Retry-After": str(RETRY_AFTER_S)}
+        raise HTTPException(status_code=503, detail=str(exc), headers=headers) from exc
+
+
 @app.post("/chat")
 async def chat(request: ChatRequest) -> dict[str, Any]:
-    """Run a prompt to completion in a threadpool and return the answer + usage."""
+    """Run a prompt to completion in a worker thread; return the answer + usage."""
     session_id = request.session_id or new_session_id()
+    active = await _start_run(request.prompt, session_id)
     try:
-        answer, usage = await asyncio.to_thread(
-            run_prompt, request.prompt, session_id, None, SESSIONS_DIR
-        )
+        answer, usage = await active
     except ProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except SandboxUnavailableError as exc:
@@ -115,13 +140,14 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
     queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
     def on_event(event: Event) -> None:
-        loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
+        if not loop.is_closed():  # a run can outlive a stopped server
+            loop.call_soon_threadsafe(queue.put_nowait, ("event", event))
+
+    active = await _start_run(request.prompt, session_id, on_event)
 
     async def run() -> None:
         try:
-            answer, usage = await asyncio.to_thread(
-                run_prompt, request.prompt, session_id, on_event, SESSIONS_DIR
-            )
+            answer, usage = await active
             queue.put_nowait(
                 (
                     "done",
@@ -181,7 +207,17 @@ def session_detail(
 app.mount("/web", StaticFiles(directory=WEB_DIR), name="web")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """Serve the app until stopped."""
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     logger.info("[REQUEST] serving agent-basic on http://%s:%d", HOST, PORT)
-    uvicorn.run("server:app", host=HOST, port=PORT)
+    uvicorn.run(
+        "server:app",
+        host=HOST,
+        port=PORT,
+        timeout_graceful_shutdown=OPEN_REQUEST_WAIT_S,
+    )
+
+
+if __name__ == "__main__":
+    main()

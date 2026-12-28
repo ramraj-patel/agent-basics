@@ -182,14 +182,22 @@ Or persist tracing in `.env` (`TRACING_ENABLED=1` and
 `session_id` is optional on both chat routes; when omitted the server generates a
 fresh `web-<…>` id and returns it (the streaming route reports it in the `done` frame).
 
-Errors: `422` for an invalid body or session id, `502` from `POST /chat` when the model
-provider fails, `503` when the sandbox is unavailable (the streaming route sends an
-`error` frame instead), and `400` when the request is not addressed to `localhost` or
-`127.0.0.1`.
+Errors: `400` when the request is not addressed to `localhost` or `127.0.0.1`, `409`
+when the session is still running, `422` for an invalid body or session id, `502` when
+the model provider fails, and `503` when the server is full or the sandbox is
+unavailable. Once a stream has started, a provider or sandbox failure arrives as an
+`error` frame instead.
+
+At most 4 runs are active at once (`MAX_CONCURRENT_RUNS` in `.env`). Past that, a request
+waits up to 3 seconds for a free slot, then gets `503` with `Retry-After`. A second
+message to a session that is still running gets `409`. If a client disconnects, its run
+still finishes and keeps its slot until then. When the server stops, it waits up to 5
+seconds for open requests, then up to 5 more for runs still going. After Ctrl-C the
+process itself exits once those runs end.
 
 ### Streaming data flow
 
-`POST /chat/stream` runs the blocking agent in a threadpool and bridges its
+`POST /chat/stream` runs the blocking agent in a worker thread and bridges its
 `on_event` callback to SSE through an `asyncio.Queue`, emitting `event:`/`data:`
 frames until a terminal `done` (or `error`) frame:
 
@@ -197,7 +205,7 @@ frames until a terminal `done` (or `error`) frame:
 flowchart TD
   browser["web/index.html<br/>fetch + SSE reader"] -->|"POST /chat/stream"| ep["/chat/stream handler"]
   ep --> q["asyncio.Queue"]
-  ep -->|"asyncio.to_thread"| svc["service.run_prompt(prompt, session_id, on_event)"]
+  ep -->|"run limiter"| svc["service.run_prompt(prompt, session_id, on_event)"]
   svc -->|"run_agent(on_event=...)"| loop["agent loop"]
   loop -->|"events"| cb["on_event = loop.call_soon_threadsafe(q.put)"]
   cb --> q
