@@ -1,4 +1,7 @@
-"""Default event subscribers: phase-prefixed logging and token-usage tracking."""
+"""Default event subscribers: phase-prefixed logging and token-usage tracking.
+
+Learning path: Stage 5 (docs/LEARNING_PATH.md).
+"""
 
 import logging
 

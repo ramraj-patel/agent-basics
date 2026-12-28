@@ -1,4 +1,7 @@
-"""Ephemeral per-run scratch directory for the agent's file tools."""
+"""Ephemeral per-run scratch directory for the agent's file tools.
+
+Learning path: Stage 2 (docs/LEARNING_PATH.md).
+"""
 
 import logging
 import os

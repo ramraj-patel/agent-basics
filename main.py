@@ -1,4 +1,7 @@
-"""CLI entry: run one prompt through the agent loop with persistent session memory."""
+"""CLI entry: run one prompt through the agent loop with persistent session memory.
+
+Learning path: Stage 0 (docs/LEARNING_PATH.md).
+"""
 
 import argparse
 import logging

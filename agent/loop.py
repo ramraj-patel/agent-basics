@@ -1,4 +1,7 @@
-"""The agent loop: call the model, run any tools it requests, repeat until done."""
+"""The agent loop: call the model, run any tools it requests, repeat until done.
+
+Learning path: Stage 1 (docs/LEARNING_PATH.md).
+"""
 
 import json
 import logging

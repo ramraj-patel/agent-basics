@@ -4,6 +4,8 @@ Order mirrors the reference agent's composeSystemPrompt (AGENT_GUIDE.md 2.3): ba
 rules + skill index + environment + workspace state + earlier tool results +
 conversation summary.
 Composing from parts lets each layer be toggled and tested on its own.
+
+Learning path: Stage 4 (docs/LEARNING_PATH.md).
 """
 
 from datetime import UTC, datetime

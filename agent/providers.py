@@ -2,6 +2,8 @@
 
 LiteLLM's default request timeout is 6000 seconds, so every call made through
 ``call_model`` carries an explicit one.
+
+Learning path: Stage 7 (docs/LEARNING_PATH.md).
 """
 
 import logging

@@ -4,6 +4,8 @@ The container sees only the run's workspace. It gets no host environment
 variables, no network and no extra privileges, and it is removed when the command
 ends, which also stops anything the command left running. There is no fallback to
 the host: without Docker, commands do not run.
+
+Learning path: Stage 9 (docs/LEARNING_PATH.md).
 """
 
 import logging

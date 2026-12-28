@@ -361,7 +361,9 @@ LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
 
 | Doc | What it covers |
 | --- | --- |
-| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–10). Start here. |
+| [docs/LEARNING_PATH.md](docs/LEARNING_PATH.md) | A hands-on course: build this agent from scratch, stage by stage. New to agents? Start here. |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | What is not built yet, and the signal to build it. |
+| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–10). |
 | [docs/AGENT_POOL.md](docs/AGENT_POOL.md) | Stage 10 design: shared resources, a limit on concurrent runs, and hot-reload skills. |
 | [docs/GUIDELINES.md](docs/GUIDELINES.md) | PEP-based coding standards, tooling, and safety guardrails. |
 | [docs/EVALS.md](docs/EVALS.md) | How to measure quality: staged evals (smoke tests → LLM-as-judge → Phoenix experiments) and tracing. |
