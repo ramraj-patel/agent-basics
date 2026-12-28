@@ -45,3 +45,14 @@ def test_logging_subscriber_emits_phase_prefixes(
     assert "[REQUEST]" in text
     assert "[TOOL_CALL]" in text
     assert "[RESPONSE]" in text
+
+
+def test_usage_log_reports_cached_tokens(caplog: pytest.LogCaptureFixture) -> None:
+    tracker = UsageTracker()
+    end = RunEnd(turns_used=2, stop_reason="final", usage_total=Usage(), elapsed_ms=1)
+    with caplog.at_level(logging.INFO):
+        tracker(LlmEnd(turn=0, usage=Usage(10, 1, 11, cached=0), has_tool_calls=True))
+        tracker(LlmEnd(turn=1, usage=Usage(12, 1, 13, cached=8), has_tool_calls=False))
+        tracker(end)
+    assert tracker.total.cached == 8
+    assert "prompt=22 cached=8" in caplog.text

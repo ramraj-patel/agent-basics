@@ -65,8 +65,9 @@ class UsageTracker:
             self.total = self.total + event.usage
         elif isinstance(event, RunEnd):
             logger.info(
-                "[USAGE] prompt=%d completion=%d total=%d",
+                "[USAGE] prompt=%d cached=%d completion=%d total=%d",
                 self.total.prompt,
+                self.total.cached,
                 self.total.completion,
                 self.total.total,
             )

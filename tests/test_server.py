@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -26,6 +27,7 @@ class _FakeUsage:
         self.prompt_tokens = prompt
         self.completion_tokens = completion
         self.total_tokens = total
+        self.prompt_tokens_details = SimpleNamespace(cached_tokens=1)
 
 
 class _FakeChoice:
@@ -59,7 +61,12 @@ def test_chat_returns_answer_and_usage(client: TestClient) -> None:
     body = response.json()
     assert body["session_id"] == "srv-chat"
     assert body["answer"] == "ok"
-    assert body["usage"] == {"prompt": 2, "completion": 3, "total": 5}
+    assert body["usage"] == {
+        "prompt": 2,
+        "completion": 3,
+        "total": 5,
+        "cached": 1,
+    }
 
 
 def test_chat_generates_session_id_when_absent(client: TestClient) -> None:
@@ -103,3 +110,4 @@ def test_chat_stream_ends_with_done_frame(client: TestClient) -> None:
     assert payload["session_id"] == "srv-stream"
     assert payload["answer"] == "ok"
     assert payload["usage"]["total"] == 5
+    assert payload["usage"]["cached"] == 1

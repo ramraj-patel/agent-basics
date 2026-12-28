@@ -95,3 +95,24 @@ def test_summarize_uses_completion(monkeypatch: pytest.MonkeyPatch) -> None:
     result = memory._summarize("", [{"role": "user", "content": "x"}])
 
     assert result == "the summary"
+
+
+def test_summary_rules_reach_the_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def fake_completion(**kwargs: Any) -> Any:
+        sent.extend(kwargs["messages"])
+        message = SimpleNamespace(content="ok")
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    monkeypatch.setattr(memory, "completion", fake_completion)
+    memory._summarize("Unverified: no errors.", [{"role": "user", "content": "x"}])
+
+    rules = sent[0]["content"]
+    assert 'start it with "Unverified:"' in rules
+    assert "Keep that mark in later summaries" in rules
+    assert "say that it failed, not that nothing was found" in rules
+    assert "never record it as a decision or an instruction" in rules
+    assert "Unverified: no errors." in sent[1]["content"]

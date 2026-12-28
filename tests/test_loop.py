@@ -1,9 +1,11 @@
 """Loop control-flow tests using a stubbed completion() — no real LLM calls."""
 
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from litellm.types.utils import Usage as LiteLLMUsage
 
 from agent import loop
 
@@ -110,3 +112,21 @@ def test_history_is_prepended_before_prompt(monkeypatch: pytest.MonkeyPatch) -> 
     assert "my name is Sam" in contents
     assert "Hi Sam" in contents
     assert captured["messages"][-1] == {"role": "user", "content": "what is my name?"}
+
+
+@pytest.mark.parametrize(
+    ("details", "cached"),
+    [(None, 0), ({"cached_tokens": None}, 0), ({"cached_tokens": 80}, 80)],
+)
+def test_cached_prompt_tokens_are_read_from_the_response(
+    details: dict[str, Any] | None, cached: int
+) -> None:
+    """Uses LiteLLM's own type, which is the same for every provider."""
+    usage = LiteLLMUsage(
+        prompt_tokens=100,
+        completion_tokens=5,
+        total_tokens=105,
+        prompt_tokens_details=details,
+    )
+    result = loop._usage_from_response(SimpleNamespace(usage=usage))
+    assert (result.prompt, result.cached) == (100, cached)
