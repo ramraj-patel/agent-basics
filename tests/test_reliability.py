@@ -1,13 +1,21 @@
 """Stage 7 reliability tests: runs survive bad tool calls and provider errors."""
 
 import json
+import sys
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from google.auth.exceptions import RefreshError
+from litellm import completion
 from litellm.exceptions import (
+    APIConnectionError,
     AuthenticationError,
     BadRequestError,
     ContextWindowExceededError,
@@ -16,6 +24,7 @@ from litellm.exceptions import (
     Timeout,
 )
 
+import main
 import server
 from agent import loop, memory, providers, service
 from agent.events import Event, RunEnd, ToolEnd
@@ -280,6 +289,101 @@ def test_unrecovered_error_ends_run_with_run_end(
     assert events[-1] is ends[0]
 
 
+class _Provider:
+    """A local HTTP provider that always fails, to exercise the real clients."""
+
+    def __init__(self) -> None:
+        self.status = 500
+        self.hits = 0
+        provider = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                provider.hits += 1
+                self.rfile.read(int(self.headers["Content-Length"]))
+                body = b'{"error": {"type": "some_error", "message": "nope"}}'
+                self.send_response(provider.status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                """Keep test output quiet."""
+
+        self.http = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.http.server_port}"
+
+    def call(self, model: str, **extra: Any) -> ProviderErrorKind:
+        request = {"api_base": self.url, "api_key": "fake", **extra}
+        with pytest.raises(ProviderError) as caught:
+            providers.call_model(
+                completion,
+                model=model,
+                messages=[{"role": "user", "content": "x"}],
+                **request,
+            )
+        return caught.value.kind
+
+
+@pytest.fixture
+def provider() -> Iterator[_Provider]:
+    fake = _Provider()
+    thread = threading.Thread(target=fake.http.serve_forever, daemon=True)
+    thread.start()
+    yield fake
+    fake.http.shutdown()
+    fake.http.server_close()
+    thread.join()
+
+
+_REAL_CLIENTS = ["anthropic/claude-opus-5-6", "openai/gpt-4o"]
+
+
+@pytest.mark.parametrize("model", _REAL_CLIENTS)
+def test_server_error_sends_exactly_two_requests(
+    provider: _Provider, model: str
+) -> None:
+    """The provider client must not add retries of its own."""
+    assert provider.call(model) is ProviderErrorKind.SERVER_ERROR
+    assert provider.hits == 2
+
+
+@pytest.mark.parametrize("model", _REAL_CLIENTS)
+def test_forbidden_is_an_access_error_and_not_retried(
+    provider: _Provider, model: str
+) -> None:
+    provider.status = 403
+    assert provider.call(model) is ProviderErrorKind.AUTH
+    assert provider.hits == 1
+
+
+def test_missing_vertex_credentials_is_an_access_error(
+    provider: _Provider, tmp_path: Path
+) -> None:
+    kind = provider.call(
+        "vertex_ai/gemini-2.5-flash",
+        vertex_credentials=str(tmp_path / "missing.json"),
+        vertex_project="p",
+        vertex_location="us-central1",
+    )
+    assert kind is ProviderErrorKind.AUTH
+
+
+def test_expired_google_login_is_an_access_error() -> None:
+    exc = _error(APIConnectionError)
+    exc.__context__ = RefreshError("expired")  # type: ignore[no-untyped-call]
+    assert providers.classify(exc) is ProviderErrorKind.AUTH
+
+
+def test_network_failure_is_transient_but_a_wrapped_bug_is_not() -> None:
+    """LiteLLM uses APIConnectionError for any exception it cannot map."""
+    network, bug = _error(APIConnectionError), _error(APIConnectionError)
+    network.__context__ = httpx.ConnectError("refused")
+    bug.__context__ = TypeError("bug")
+    assert providers.classify(network) is ProviderErrorKind.SERVER_ERROR
+    assert providers.classify(bug) is ProviderErrorKind.UNKNOWN
+
+
 def test_failed_summary_does_not_lose_the_answer(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -315,7 +419,7 @@ def test_normal_session_id_is_accepted(tmp_path: Path, session_id: str) -> None:
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path / "sessions")
-    return TestClient(server.app)
+    return TestClient(server.app, base_url="http://localhost")
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
@@ -348,3 +452,54 @@ def test_stream_reports_provider_failure_after_run_end(
     names = [line for line in text.splitlines() if line.startswith("event:")]
     assert names[-2:] == ["event: run_end", "event: error"]
     assert "raw provider detail" not in text
+
+
+def test_http_rejects_a_foreign_host(client: TestClient) -> None:
+    """Blocks DNS rebinding: a web page must not reach the local agent."""
+    response = client.get("/sessions", headers={"Host": "evil.example:8020"})
+    assert response.status_code == 400
+
+
+def test_stream_hides_unexpected_error_detail(
+    client: TestClient, tmp_path: Path
+) -> None:
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions" / "broken.json").write_text("{bad")
+    body = {"prompt": "x", "session_id": "broken"}
+    text = client.post("/chat/stream", json=body).text
+    assert "event: error" in text
+    assert "The run failed unexpectedly" in text
+    assert "property name" not in text
+
+
+def test_every_listed_session_can_be_opened(client: TestClient, tmp_path: Path) -> None:
+    folder = tmp_path / "sessions"
+    memory.save_session(memory.Session("good"), folder)
+    old = json.dumps({"session_id": "my project", "summary": "", "turns": []})
+    (folder / "my project.json").write_text(old)
+    (folder / "renamed.json").write_text(old)
+
+    ids = {row["session_id"] for row in client.get("/sessions").json()}
+
+    assert ids == {"good", "renamed"}
+    assert all(client.get(f"/sessions/{name}").status_code == 200 for name in ids)
+
+
+# --- command line ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("session_id", "code"), [("../x", 2), ("cli", 1)], ids=["bad-session", "provider"]
+)
+def test_cli_exit_codes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, session_id: str, code: int
+) -> None:
+    def run(prompt: str, session: str) -> Any:
+        return service.run_prompt(prompt, session, sessions_dir=tmp_path)
+
+    monkeypatch.setattr(main, "run_prompt", run)
+    monkeypatch.setattr(loop, "completion", _Model(_error(AuthenticationError)))
+    monkeypatch.setattr(sys, "argv", ["main.py", "--session", session_id, "x"])
+    with pytest.raises(SystemExit) as caught:
+        main.main()
+    assert caught.value.code == code

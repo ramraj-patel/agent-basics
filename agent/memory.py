@@ -91,7 +91,9 @@ def list_sessions(sessions_dir: Path = SESSIONS_DIR) -> list[dict[str, Any]]:
 
     Read-only companion to ``load_session``: scans ``sessions_dir`` for ``*.json``
     and returns one summary row per session, ordered by file modification time
-    (most recently written first). Returns ``[]`` when no sessions exist.
+    (most recently written first). Files whose name is not a valid session id
+    cannot be opened, so they are skipped with a warning; renaming one restores
+    it. Returns ``[]`` when no sessions exist.
     """
     if not sessions_dir.is_dir():
         return []
@@ -102,10 +104,13 @@ def list_sessions(sessions_dir: Path = SESSIONS_DIR) -> list[dict[str, Any]]:
     )
     sessions: list[dict[str, Any]] = []
     for path in files:
+        if not re.fullmatch(SESSION_ID_PATTERN, path.stem):
+            logger.warning("memory: skipping %r: not a valid session id", path.name)
+            continue
         data = json.loads(path.read_text())
         sessions.append(
             {
-                "session_id": data.get("session_id", path.stem),
+                "session_id": path.stem,
                 "turn_count": len(data.get("turns", [])),
                 "summary_present": bool(data.get("summary", "")),
             }

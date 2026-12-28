@@ -136,7 +136,8 @@ def run_agent(
 
     The loop stops when the model returns a message with no tool calls, or when
     ``max_turns`` is reached (the safety backstop against infinite loops); the
-    model is warned before its last turn so it can answer with what it has. When a
+    model is warned before its last turn (if it has more than one) so it can answer
+    with what it has. When a
     ``trace`` list is passed, each tool call is appended to it as
     ``{"turn", "tool", "args"}`` so callers (e.g. evals) can inspect the
     trajectory. ``history`` holds prior conversation turns to replay before the

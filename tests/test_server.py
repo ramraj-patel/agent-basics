@@ -48,7 +48,7 @@ def _always_final(*_args: Any, **_kwargs: Any) -> _FakeResponse:
 def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClient]:
     monkeypatch.setattr(loop, "completion", _always_final)
     monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path)
-    with TestClient(server.app) as test_client:
+    with TestClient(server.app, base_url="http://localhost") as test_client:
         yield test_client
 
 
