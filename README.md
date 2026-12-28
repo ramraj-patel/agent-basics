@@ -187,9 +187,15 @@ provider fails, `503` when the sandbox is unavailable (the streaming route sends
 `error` frame instead), and `400` when the request is not addressed to `localhost` or
 `127.0.0.1`.
 
+At most 4 runs are active at once (`MAX_CONCURRENT_RUNS` in `.env`). Past that, a request
+waits up to 3 seconds for a free slot, then gets `503` with `Retry-After`. A second
+message to a session that is still running gets `409`. If a client disconnects, its run
+still finishes and keeps its slot until then. When the server stops, it gives active runs
+about 10 seconds to finish.
+
 ### Streaming data flow
 
-`POST /chat/stream` runs the blocking agent in a threadpool and bridges its
+`POST /chat/stream` runs the blocking agent in a worker thread and bridges its
 `on_event` callback to SSE through an `asyncio.Queue`, emitting `event:`/`data:`
 frames until a terminal `done` (or `error`) frame:
 

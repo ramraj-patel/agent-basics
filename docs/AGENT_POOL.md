@@ -249,8 +249,9 @@ Each step ships and is tested on its own.
    when the server stops and closed when the process exits. `Resources` waits
    until there is a second thing to share.
    *Check:* 100 concurrent runs create one provider.
-2. **Run limit.** Add the semaphore, dedicated executor, 503 response and
-   graceful shutdown. *Check:* with a limit of 2, a third concurrent request
+2. **Run limit (done).** `agent/limiter.py`: a slot per run, held until the run
+   really ends, on a dedicated executor. A busy session gets 409, a full server
+   503, and shutdown waits for active runs. `/health` is not built yet. *Check:* with a limit of 2, a third concurrent request
    gets 503, and a failed run gives its slot back.
 3. **Database sessions.** Replace the JSON files. Replace the in-process session
    lock with ownership held in the database, so it works across containers. Give

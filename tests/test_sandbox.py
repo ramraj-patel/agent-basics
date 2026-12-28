@@ -103,14 +103,13 @@ def test_no_sandbox_means_no_run_over_http(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path)
-    client = TestClient(server.app, base_url="http://localhost")
-
-    response = client.post("/chat", json={"prompt": "x"})
+    with TestClient(server.app, base_url="http://localhost") as client:
+        response = client.post("/chat", json={"prompt": "x"})
+        text = client.post("/chat/stream", json={"prompt": "x"}).text
     assert (response.status_code, response.json()["detail"]) == (
         503,
         "Docker is not running.",
     )
-    text = client.post("/chat/stream", json={"prompt": "x"}).text
     assert "event: error" in text
     assert "Docker is not running." in text
 

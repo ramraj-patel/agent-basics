@@ -14,6 +14,18 @@ if not _MODEL:
     )
 MODEL: str = _MODEL
 
+
+def _positive_int(name: str, default: int) -> int:
+    """Read a setting that must be a whole number of at least 1."""
+    raw = os.environ.get(name) or str(default)
+    if not raw.isdecimal() or int(raw) < 1:
+        raise RuntimeError(f"{name} must be a whole number of at least 1, not {raw!r}.")
+    return int(raw)
+
+
+# Runs the server allows at once. Each can use a sandbox of 1 CPU and 512 MB.
+MAX_CONCURRENT_RUNS = _positive_int("MAX_CONCURRENT_RUNS", 4)
+
 TRACING_ENABLED = os.environ.get("TRACING_ENABLED", "").lower() in (
     "1",
     "true",

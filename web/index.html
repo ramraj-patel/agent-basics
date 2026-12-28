@@ -305,7 +305,12 @@
             body: JSON.stringify({ prompt, session_id: sessionId }),
           });
           if (!response.ok || !response.body) {
-            addRow("error", "error", `HTTP ${response.status}`);
+            const problem = await response.json().catch(() => ({}));
+            const reason =
+              typeof problem.detail === "string"
+                ? problem.detail
+                : `HTTP ${response.status}`;
+            addRow("error", "error", reason);
             return;
           }
           const reader = response.body.getReader();

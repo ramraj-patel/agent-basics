@@ -417,9 +417,10 @@ def test_normal_session_id_is_accepted(tmp_path: Path, session_id: str) -> None:
 
 
 @pytest.fixture
-def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[TestClient]:
     monkeypatch.setattr(server, "SESSIONS_DIR", tmp_path / "sessions")
-    return TestClient(server.app, base_url="http://localhost")
+    with TestClient(server.app, base_url="http://localhost") as test_client:
+        yield test_client
 
 
 @pytest.mark.parametrize("path", ["/chat", "/chat/stream"])
