@@ -11,6 +11,7 @@ import string
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from agent.events import Event, EventCallback, RunEnd, Usage, fan_out
 from agent.loop import run_agent
@@ -23,6 +24,7 @@ from agent.memory import (
 )
 from agent.observers import LoggingSubscriber, UsageTracker
 from agent.prompts import compose_system_prompt
+from agent.results import archive_results, results_index, write_results
 from agent.skills import build_skill_tool
 from agent.tools import build_tools
 from agent.tracing import build_tracer
@@ -86,8 +88,8 @@ def run_prompt(
     """Run one prompt through the agent with session memory; return (answer, usage).
 
     Loads the session, composes the prompt inside an ephemeral workspace, runs the
-    loop, and persists the turns. Only a finished answer is saved: a run that hits
-    its turn limit leaves the session unchanged.
+    loop, and persists the turns and tool results. Only a finished answer is saved:
+    a run that hits its turn limit leaves the session unchanged.
 
     The caller's ``on_event`` is fanned out alongside the default logging / usage /
     opt-in tracing subscribers so a streaming client sees the same lifecycle events.
@@ -109,16 +111,21 @@ def run_prompt(
         emit = fan_out(subscribers)
 
         skill_tool = build_skill_tool()
+        trace: list[dict[str, Any]] = []
         with Workspace.create() as workspace:
             tools = build_tools(workspace.root)
             tools[skill_tool.name] = skill_tool
+            write_results(session, workspace.root)
             system = compose_system_prompt(
-                workspace_root=workspace.root, summary=session.summary
+                workspace_root=workspace.root,
+                summary=session.summary,
+                earlier_results=results_index(session),
             )
             answer = run_agent(
                 prompt,
                 tools=tools,
                 system=system,
+                trace=trace,
                 history=list(session.turns),
                 on_event=emit,
             )
@@ -126,6 +133,7 @@ def run_prompt(
         if collector.stop_reason == "final":
             append_turn(session, "user", prompt)
             append_turn(session, "assistant", answer)
+            archive_results(session, prompt, trace)
             maybe_summarize(session)
             save_session(session, sessions_dir)
         return answer, collector.total

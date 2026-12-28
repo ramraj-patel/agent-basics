@@ -43,23 +43,30 @@ uv run python main.py --session demo "What is my name?"
 The agent has `get_time` plus workspace-scoped `bash`/`read`/`write`/`edit`, and a
 `read_skill` tool: it reads the matching `skills/<name>/SKILL.md` before acting on a
 task (progressive disclosure). The system prompt is composed from layered parts
-(base rules + skill index + environment + workspace files + conversation summary),
+(base rules + skill index + environment + workspace files + earlier tool results +
+conversation summary),
 and each completed run persists to a per-session JSON file under
 `.sessions/<name>.json` (gitignored): recent turns are replayed verbatim and older
 turns are summarized. A run that fails or uses up its turns is not saved. Session
 names use 1–100 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
+
+The session file also keeps the latest 20 tool results (up to 20,000 characters each for
+the arguments and the output). The next run gets them as files under `earlier_results/`,
+so a follow-up can check what an earlier answer was based on. Skill guides and re-reads
+of saved results are not kept. Results are stored as plain text, readable only by your
+user, and may contain anything a tool printed; delete the session file to remove them.
 
 ### How a run works
 
 ```mermaid
 flowchart TD
   cli["main.py<br/>prompt + --session"] --> load["load_session(name)<br/>.sessions/name.json"]
-  load --> compose["compose_system_prompt<br/>base + skills + env + workspace + summary"]
+  load --> compose["compose_system_prompt<br/>base + skills + env + workspace<br/>+ earlier results + summary"]
   load --> hist["recent raw turns -> history"]
   compose --> run["run_agent(prompt, system, history=...)"]
   hist --> run
   run --> answer["final answer"]
-  answer --> append["append_turn(user, assistant)"]
+  answer --> append["append_turn(user, assistant)<br/>+ archive tool results"]
   append --> summ{"turns > threshold?"}
   summ -->|yes| fold["maybe_summarize<br/>(LLM folds old turns into summary)"]
   summ -->|no| save
@@ -71,7 +78,8 @@ flowchart TD
 The agent logs a phase-prefixed timeline to stderr (`[TOOL_CALL]`, `[TOOL_RESPONSE]`,
 `[RESPONSE]`) plus a per-run token line (`[USAGE]`); the final answer is the last line.
 Remember the workspace is ephemeral per run, so file operations must happen within a
-single prompt — only the conversation persists across runs (via `--session`). Prefix any
+single prompt — only the conversation and saved tool results persist across runs (via
+`--session`). Prefix any
 command with `TRACING_ENABLED=1` to also export the run's span tree to Phoenix (see
 [Tracing](#tracing-stage-5)).
 

@@ -38,11 +38,12 @@ class InvalidSessionIdError(ValueError):
 
 @dataclass
 class Session:
-    """A named conversation: a rolling summary plus recent raw turns."""
+    """A named conversation: a rolling summary, recent raw turns, and tool results."""
 
     session_id: str
     summary: str = ""
     turns: list[dict[str, str]] = field(default_factory=list)
+    tool_results: list[dict[str, Any]] = field(default_factory=list)
 
 
 def session_path(session_id: str, sessions_dir: Path = SESSIONS_DIR) -> Path:
@@ -65,20 +66,27 @@ def load_session(session_id: str, sessions_dir: Path = SESSIONS_DIR) -> Session:
         session_id=session_id,
         summary=data.get("summary", ""),
         turns=data.get("turns", []),
+        tool_results=data.get("tool_results", []),
     )
 
 
 def save_session(session: Session, sessions_dir: Path = SESSIONS_DIR) -> None:
-    """Write a session to disk as JSON, creating the sessions directory."""
+    """Write a session to disk as JSON, creating the sessions directory.
+
+    Sessions hold raw tool output, so only the current user may read them.
+    """
     sessions_dir.mkdir(parents=True, exist_ok=True)
+    sessions_dir.chmod(0o700)
+    path = session_path(session.session_id, sessions_dir)
+    path.touch(mode=0o600)
+    path.chmod(0o600)
     payload = {
         "session_id": session.session_id,
         "summary": session.summary,
         "turns": session.turns,
+        "tool_results": session.tool_results,
     }
-    session_path(session.session_id, sessions_dir).write_text(
-        json.dumps(payload, indent=2)
-    )
+    path.write_text(json.dumps(payload, indent=2))
 
 
 def append_turn(session: Session, role: str, content: str) -> None:
