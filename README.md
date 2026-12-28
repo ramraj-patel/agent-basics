@@ -250,8 +250,9 @@ uv run python main.py "What time is it in UTC?"
 Each run produces the span tree `agent.run → agent.turn.N → llm.generate / tool.<name>`.
 
 Tracing is **opt-in and fail-open**: with `TRACING_ENABLED` unset the tracer is a no-op,
-and even when enabled the batch exporter silently drops spans if Phoenix is down — a
-missing or stopped container never breaks a run.
+and if Phoenix is down the exporter logs a warning and drops the spans, so a missing or
+stopped container never breaks a run. It does delay exit by a few seconds while the
+last spans are retried.
 
 ### Starting / stopping Phoenix
 

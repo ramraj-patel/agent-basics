@@ -6,6 +6,9 @@ has zero tracing overhead and never requires Phoenix to be running. When
 enabled, spans are exported with a *batch* processor, so a down Phoenix simply
 drops spans without affecting the run.
 
+The provider, with its exporter and background thread, is shared by every run in
+the process. Each run gets its own ``SpanTracer``, which holds that run's open spans.
+
 The span tree mirrors the loop::
 
     agent.run                     (root: model, turns, tokens, elapsed_ms)
@@ -16,6 +19,7 @@ The span tree mirrors the loop::
 
 import atexit
 import logging
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -33,6 +37,11 @@ from agent.events import (
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "agent-basic"
+
+_FLUSH_TIMEOUT_S = 5.0
+
+_provider_lock = threading.Lock()
+_provider: Any | None = None
 
 
 class SpanTracer:
@@ -113,8 +122,55 @@ class SpanTracer:
             self._turn = None
 
 
+def _shared_provider(endpoint: str) -> Any:
+    """Return the process-wide tracer provider, creating it on first use."""
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+    global _provider
+    with _provider_lock:
+        if _provider is None:
+            resource = Resource.create({"service.name": SERVICE_NAME})
+            # shutdown_tracing closes it, so it needs no exit hook of its own.
+            provider = TracerProvider(resource=resource, shutdown_on_exit=False)
+            exporter = OTLPSpanExporter(endpoint=endpoint)
+            provider.add_span_processor(BatchSpanProcessor(exporter))
+            logger.info("[TRACING] enabled endpoint=%s", endpoint)
+            _provider = provider
+        return _provider
+
+
+def flush_tracing(timeout: float = _FLUSH_TIMEOUT_S) -> None:
+    """Send buffered spans, waiting at most ``timeout`` seconds; runs may go on.
+
+    Uses its own thread because ``force_flush`` does not honor a timeout.
+    """
+    with _provider_lock:
+        provider = _provider
+    if provider is not None:
+        flush = threading.Thread(target=provider.force_flush, daemon=True)
+        flush.start()
+        flush.join(timeout)
+
+
+def shutdown_tracing() -> None:
+    """Send any buffered spans and close the shared provider, if there is one."""
+    global _provider
+    with _provider_lock:
+        provider, _provider = _provider, None
+    if provider is not None:
+        provider.shutdown()
+
+
+# Runs after worker threads finish, so it also catches runs that outlive the server.
+# A process ended by SIGTERM skips it, which is why the server flushes when it stops.
+atexit.register(shutdown_tracing)
+
+
 def build_tracer(enabled: bool, endpoint: str) -> EventCallback | None:
-    """Build an OTLP tracing subscriber, or ``None`` when tracing is disabled.
+    """Build one run's tracing subscriber, or ``None`` when tracing is disabled.
 
     Imports OpenTelemetry lazily so the module stays importable (and cheap) when
     tracing is off or the packages are missing.
@@ -122,21 +178,10 @@ def build_tracer(enabled: bool, endpoint: str) -> EventCallback | None:
     if not enabled:
         return None
     try:
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
-            OTLPSpanExporter,
-        )
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
         from opentelemetry.trace import set_span_in_context
+
+        provider = _shared_provider(endpoint)
     except ImportError:
         logger.warning("[TRACING] enabled but OpenTelemetry is not installed; skipping")
         return None
-
-    provider = TracerProvider(resource=Resource.create({"service.name": SERVICE_NAME}))
-    provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
-    # This CLI process exits right after a run; register a shutdown so the batch
-    # processor flushes buffered spans instead of dropping them on a fast run.
-    atexit.register(provider.shutdown)
-    logger.info("[TRACING] enabled endpoint=%s", endpoint)
     return SpanTracer(provider.get_tracer(SERVICE_NAME), set_span_in_context)

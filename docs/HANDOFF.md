@@ -4,7 +4,7 @@ This is the "start here" for the session that builds the code. It is self-contai
 
 ## Current state
 
-- **Stages 0–9 are implemented.** Next is **Stage 10**; the First steps below are kept as a record of the original setup.
+- **Stages 0–9 are implemented.** **Stage 10** is under way: the shared tracer is done and the run limit is next ([AGENT_POOL.md](AGENT_POOL.md) Section 6); the First steps below are kept as a record of the original setup.
 - Decisions already made: **Python 3.11+**, **provider-agnostic via LiteLLM**, **PEP-based standards enforced by Ruff + mypy**, **Phoenix for tracing/evals**.
 
 ## First steps (exact)
