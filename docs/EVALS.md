@@ -55,7 +55,9 @@ Each case describes intent and expected *behavior*, not expected values (mirrors
 }
 ```
 
-`expected_behavior` is a one-line natural-language description of what a correct run does. The judge compares it against the actual trajectory (tool calls + final answer).
+`expected_behavior` is a one-line natural-language description of what a correct run does. The judge compares it against the actual trajectory (tool calls, their outputs, and the final answer).
+
+A case may also include `files` (written to the workspace first) and `history` (earlier turns, which may deliberately contain a wrong answer).
 
 ### The four evaluators
 
@@ -68,7 +70,11 @@ Same dimensions the reference agent uses (via `@arizeai/phoenix-evals`); availab
 | **Faithfulness** | Is the final answer grounded in tool outputs (no invented numbers)? |
 | **Correctness** | Does the answer actually address the user's query (no wrong/incomplete conclusions)? |
 
-Each returns a label + score; average or threshold them (e.g. pass ≥ 0.75, matching the reference agent's threshold).
+Each returns a label + score; a case passes when the average is ≥ 0.75 (matching the reference agent's threshold) **and** faithfulness alone is ≥ 0.75. Without the second rule, an invented value (0.0) next to three perfect scores would still pass.
+
+### Evidence
+
+The judge sees each tool call's output, cut to 4,000 characters with the omission marked. It also gets the names of the starting workspace files, because the agent's system prompt lists them. A value whose support may be in the omitted part is "unverified" (0.5), not wrong. Earlier answers count as claims, not evidence.
 
 ### Tolerances (documented, applied by the judge)
 
