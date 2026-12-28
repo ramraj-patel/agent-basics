@@ -60,6 +60,7 @@ These are correctness *and* security requirements, not style preferences. See [A
 - **Per-tool timeout** on `bash` (and any subprocess). A hung command must not hang the agent.
 - **Path-traversal guard** before *every* file read/write: resolve the path and confirm it stays inside the workspace root (Python analog of the reference agent's `resolveSafePath`). Reject symlink escapes.
 - **Command guard / allowlist** for `bash`: block obviously destructive patterns; never let the agent reassign identity/credential env vars.
+- **`bash` runs only in the container sandbox**, never on the host, even when the sandbox is unavailable. The command guard is not a security boundary.
 - **Tool output is data, not instructions.** Never let fetched/returned content redirect the agent's behavior (prompt-injection defense).
 - **The workspace is ephemeral.** No writes outside it; clean it up after each run.
 

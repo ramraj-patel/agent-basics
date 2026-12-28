@@ -62,18 +62,19 @@ user, and may contain anything a tool printed; delete the session file to remove
 ### Command sandbox (Stage 9)
 
 Every `bash` command runs in its own Docker container, which is removed when the command
-ends. It sees only the run's workspace: no host environment variables, no other files, no
-network, and limits on memory, CPU, processes and time. **Without Docker the agent
-refuses to run**; it never falls back to running commands on your machine. `read`,
-`write` and `edit` run outside the container and accept only regular files inside the
-workspace. The command guard still catches obvious mistakes, but the container is the
-security boundary.
+ends. It sees only the run's workspace: no host environment variables, no other files,
+no network, and limits on memory, CPU, processes, time, output and workspace size.
+**Without Docker the agent refuses to run**, and losing Docker ends the run; it never
+falls back to running commands on your machine. `read`, `write` and `edit` run outside
+the container and accept only regular files inside the workspace. The command guard
+still catches obvious mistakes, but the container is the security boundary.
 
 ### How a run works
 
 ```mermaid
 flowchart TD
-  cli["main.py<br/>prompt + --session"] --> load["load_session(name)<br/>.sessions/name.json"]
+  cli["main.py<br/>prompt + --session"] --> check["Docker available?<br/>if not, stop"]
+  check --> load["load_session(name)<br/>.sessions/name.json"]
   load --> compose["compose_system_prompt<br/>base + skills + env + workspace<br/>+ earlier results + summary"]
   load --> hist["recent raw turns -> history"]
   compose --> run["run_agent(prompt, system, history=...)"]
@@ -328,7 +329,8 @@ uv run ruff check .                      # lint
 uv run ruff format .                     # auto-format
 uv run ruff format --check .             # verify formatting only
 uv run mypy .                            # strict type check
-uv run pytest -q                         # all tests (Level 0 — deterministic, no network)
+uv run pytest -q                         # all tests (Level 0; includes real containers if Docker is up)
+uv run pytest -q -m "not docker"         # without Docker
 uv run pytest tests/test_memory.py -v    # a single module
 ```
 

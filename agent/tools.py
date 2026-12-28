@@ -18,6 +18,7 @@ from agent.sandbox import WORKDIR, run_command
 
 DEFAULT_BASH_TIMEOUT = 30
 MAX_OUTPUT_CHARS = 30_000
+MAX_FILE_BYTES = 10_000_000
 
 
 _CUT_NOTICE = re.compile(
@@ -158,10 +159,18 @@ def _resolve_file(root: Path, path: str) -> Path:
     return target
 
 
+def _load_text(root: Path, path: str) -> str:
+    """Read a workspace file, refusing one too large to hold in memory."""
+    target = _resolve_file(root, path)
+    if target.stat().st_size > MAX_FILE_BYTES:
+        raise SafetyError(f"{path!r} is too large; use bash to work on part of it")
+    return target.read_text()
+
+
 def _make_read(root: Path) -> Callable[..., str]:
     def _read(path: str) -> str:
         try:
-            return _resolve_file(root, path).read_text()
+            return _load_text(root, path)
         except (SafetyError, OSError) as exc:
             return f"error: {exc}"
 
@@ -185,7 +194,7 @@ def _make_edit(root: Path) -> Callable[..., str]:
     def _edit(path: str, old: str, new: str) -> str:
         try:
             target = _resolve_file(root, path)
-            original = target.read_text()
+            original = _load_text(root, path)
             if old not in original:
                 return f"error: {old!r} not found in {path}"
             target.write_text(original.replace(old, new, 1))

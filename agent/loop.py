@@ -19,6 +19,7 @@ from agent.events import (
     Usage,
 )
 from agent.providers import call_model
+from agent.sandbox import SandboxUnavailableError
 from agent.tools import Tool, cap_output, default_tools
 from config import MODEL
 
@@ -80,7 +81,10 @@ def _replayable(message: dict[str, Any]) -> dict[str, Any]:
 
 
 def _execute(registry: dict[str, Tool], name: str, raw_args: str | None) -> str:
-    """Run a tool, turning any failure into an ``error:`` result for the model."""
+    """Run a tool, turning any failure into an ``error:`` result for the model.
+
+    Losing the sandbox is the exception: the model cannot fix it, so it ends the run.
+    """
     if name not in registry:
         return f"error: unknown tool {name!r}; available: {', '.join(registry)}"
     try:
@@ -89,9 +93,11 @@ def _execute(registry: dict[str, Tool], name: str, raw_args: str | None) -> str:
         return f"error: invalid arguments for {name}: {exc}"
     try:
         return cap_output(registry[name].run(**args))
+    except SandboxUnavailableError:
+        raise
     except Exception as exc:
         # The tool boundary: the model can often fix its call, so no tool
-        # failure may end the run.
+        # other failure may end the run.
         logger.warning("[TOOL_RESPONSE] tool=%s raised", name, exc_info=True)
         return f"error: {type(exc).__name__}: {exc}"
 
@@ -111,7 +117,13 @@ def _run_tool(
         args = {}
     start = time.perf_counter()
     emit(ToolStart(turn=turn, tool=name, args=args))
-    result = _execute(registry, name, raw_args)
+    try:
+        result = _execute(registry, name, raw_args)
+    except SandboxUnavailableError:
+        emit(
+            ToolEnd(turn=turn, tool=name, is_error=True, elapsed_ms=_elapsed_ms(start))
+        )
+        raise
     if trace is not None:
         trace.append({"turn": turn, "tool": name, "args": args, "output": result})
     emit(
@@ -148,7 +160,8 @@ def run_agent(
     concerns.
 
     Tool failures are returned to the model as ``error:`` results. A model call
-    that cannot be recovered raises ``ProviderError``. ``RunEnd`` is emitted on
+    that cannot be recovered raises ``ProviderError``, and losing the sandbox raises
+    ``SandboxUnavailableError``. ``RunEnd`` is emitted on
     every exit, with ``stop_reason`` ``final``, ``max_turns`` or ``error``.
     """
     registry = default_tools() if tools is None else tools
