@@ -235,11 +235,13 @@ curl -s http://127.0.0.1:8020/sessions/demo
 
 ## Tracing (Stage 5)
 
-Every run emits a phase-prefixed timeline and a per-run token-usage line to stderr
-(via the `[USAGE]` prefix) with no setup. `cached` is the part of the prompt the provider
-read from its cache; some providers, including Anthropic, cache only when a request asks
-for it, which this agent does not do yet. To also see the run as a span tree, turn on
-opt-in OpenTelemetry tracing into a local, Dockerized Phoenix:
+Every run emits a phase-prefixed timeline and a per-run token-usage line to stderr (via
+the `[USAGE]` prefix) with no setup. `cached` is the part of the prompt the provider
+read from its cache. For `anthropic/` models the agent asks for caching, because Claude
+caches only on request; Claude through Vertex is not covered yet. Cached input costs far
+less, so runs with several turns get cheaper, but storing it costs 25% extra, so a run
+with a single model call costs slightly more. To also see the run as a span tree, turn
+on opt-in OpenTelemetry tracing into a local, Dockerized Phoenix:
 
 ```bash
 # 1. Start Phoenix (UI + OTLP collector) — needs Docker
@@ -284,7 +286,7 @@ spans are harmlessly dropped) and rely on the stderr `[USAGE]`/phase timeline in
 
 ## Choosing a provider
 
-Provider selection is a single `MODEL` env var plus its matching credentials. The agent loop never changes.
+Provider selection is a single `MODEL` env var plus its matching credentials. You do not need to change any code.
 
 | Provider | `MODEL` value (example) | Credentials |
 | --- | --- | --- |
