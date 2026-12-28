@@ -1,5 +1,6 @@
 """Tools the agent can call: get_time plus workspace-bound bash/read/write/edit."""
 
+import re
 import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,12 +20,24 @@ DEFAULT_BASH_TIMEOUT = 30
 MAX_OUTPUT_CHARS = 30_000
 
 
+_CUT_NOTICE = re.compile(
+    r"\n\[\.\.\. (?P<count>\d{1,12}) characters omitted; request a smaller part "
+    r"\.\.\.\]\n"
+)
+
+
 def cap_output(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
-    """Cut long tool output from the middle, stating how much was removed."""
-    omitted = len(text) - limit
-    if omitted <= 0:
+    """Cut long tool output from the middle, stating how much was removed.
+
+    If the part removed holds the notice of an earlier cut, its count is included.
+    """
+    if len(text) <= limit:
         return text
     half = limit // 2
+    removed = text[half:-half]
+    omitted = len(removed)
+    for earlier in _CUT_NOTICE.finditer(removed):
+        omitted += int(earlier["count"]) - len(earlier[0])
     notice = f"[... {omitted} characters omitted; request a smaller part ...]"
     return f"{text[:half]}\n{notice}\n{text[-half:]}"
 

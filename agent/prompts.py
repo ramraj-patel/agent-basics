@@ -1,7 +1,8 @@
 """Layered system-prompt composer: assemble the prompt from independent parts.
 
 Order mirrors the reference agent's composeSystemPrompt (AGENT_GUIDE.md 2.3): base
-rules + skill index + environment + workspace state + conversation summary.
+rules + skill index + environment + workspace state + earlier tool results +
+conversation summary.
 Composing from parts lets each layer be toggled and tested on its own.
 """
 
@@ -30,13 +31,15 @@ def compose_system_prompt(
     skills_dir: Path = SKILLS_DIR,
     workspace_root: Path | None = None,
     summary: str = "",
+    earlier_results: str = "",
     now: datetime | None = None,
 ) -> str:
     """Compose the full system prompt from layered parts.
 
     The base rules and skill index come from ``system_prompt_with_skills``; the
-    environment, workspace listing (when a root is given), and conversation summary
-    (when non-empty) are appended as their own sections.
+    environment, workspace listing (when a root is given), index of earlier tool
+    results and conversation summary (when non-empty) are appended as their own
+    sections.
     """
     now = now or datetime.now(UTC)
     sections = [
@@ -49,6 +52,8 @@ def compose_system_prompt(
     ]
     if workspace_root is not None:
         sections.append(f"## Workspace files\n{_workspace_listing(workspace_root)}")
+    if earlier_results:
+        sections.append(f"## Earlier tool results\n{earlier_results}")
     if summary:
         sections.append(f"## Conversation so far (summary)\n{summary}")
     return "\n\n".join(sections)

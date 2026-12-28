@@ -41,6 +41,7 @@ def test_save_writes_expected_json_shape(tmp_path: Path) -> None:
             {"role": "user", "content": "q"},
             {"role": "assistant", "content": "a"},
         ],
+        "tool_results": [],
     }
 
 
