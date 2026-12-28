@@ -7,6 +7,8 @@ feeding the Stage 5 ``on_event`` callback through an ``asyncio.Queue`` and emitt
 one ``event:``/``data:`` frame per lifecycle event, ended by ``done`` or ``error``
 (mirrors the reference agent's ``src/routes/chat.ts``). Two read routes expose
 persisted sessions, and the static page at ``/`` drives it all.
+
+Learning path: Stage 6 (docs/LEARNING_PATH.md).
 """
 
 import asyncio

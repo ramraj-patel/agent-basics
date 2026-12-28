@@ -15,6 +15,8 @@ The span tree mirrors the loop::
       └── agent.turn.N            (per turn)
             ├── llm.generate      (token counts)
             └── tool.<name>       (args summary, is_error, elapsed_ms)
+
+Learning path: Stage 5 (docs/LEARNING_PATH.md).
 """
 
 import atexit

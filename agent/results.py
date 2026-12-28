@@ -4,6 +4,8 @@ An answer in the history is a claim; the tool output behind it is the evidence.
 Finished runs store their tool results in the session. The next run gets them as
 workspace files, with a short index in the system prompt, so the model reads one
 only when it needs it.
+
+Learning path: Stage 8 (docs/LEARNING_PATH.md).
 """
 
 import json

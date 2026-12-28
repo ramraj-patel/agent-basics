@@ -205,7 +205,7 @@ def test_filling_the_workspace_stops_the_command(
     result = run(fill)
     assert "workspace is full" in result.output
     assert not result.timed_out
-    assert run("rm f1 f2 f3; echo freed").output == "freed\n"
+    assert run("rm f*; echo freed").output == "freed\n"
     assert list(tmp_path.iterdir()) == []
 
 

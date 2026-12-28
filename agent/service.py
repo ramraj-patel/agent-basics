@@ -4,6 +4,8 @@ The CLI, the blocking ``POST /chat`` and the streaming ``POST /chat/stream`` sha
 exactly one run path. Adds a session-id
 generator for fresh web sessions and a per-session lock so concurrent requests
 against the same ``.sessions/<id>.json`` cannot interleave their writes.
+
+Learning path: Stage 6 (docs/LEARNING_PATH.md).
 """
 
 import random

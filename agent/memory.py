@@ -3,6 +3,8 @@
 Recent turns are replayed verbatim into the next run; once history grows past a
 threshold the oldest turns are folded into a rolling summary (one LLM call) that
 the prompt composer injects as a "conversation so far" layer.
+
+Learning path: Stage 4 (docs/LEARNING_PATH.md).
 """
 
 import json

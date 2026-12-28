@@ -4,6 +4,8 @@ An LLM-as-judge scores four dimensions (tool selection, tool invocation,
 faithfulness, correctness) against the case's ``expected_behavior`` — see
 docs/EVALS.md. Requires a live provider (via ``MODEL``); it is NOT part of the
 pytest gate. Run with: ``uv run python evals/run_level1.py``.
+
+Learning path: Stage 8 (docs/LEARNING_PATH.md).
 """
 
 import json

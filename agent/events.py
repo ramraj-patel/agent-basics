@@ -4,6 +4,8 @@ The loop calls a single ``on_event`` callback at defined points; subscribers
 (logging, usage tracking, tracing) consume these events. ``fan_out`` composes
 several subscribers into one callback and isolates each from the others so a
 broken subscriber can never break an agent run.
+
+Learning path: Stage 5 (docs/LEARNING_PATH.md).
 """
 
 import logging

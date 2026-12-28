@@ -1,4 +1,7 @@
-"""Tools the agent can call: get_time plus workspace-bound bash/read/write/edit."""
+"""Tools the agent can call: get_time plus workspace-bound bash/read/write/edit.
+
+Learning path: Stage 1 (docs/LEARNING_PATH.md).
+"""
 
 import re
 from collections.abc import Callable

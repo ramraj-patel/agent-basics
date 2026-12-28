@@ -2,6 +2,8 @@
 
 The base prompt stays small; the agent reads the relevant ``SKILL.md`` on demand
 instead of every guide being stuffed into context (AGENT_GUIDE.md 2.2).
+
+Learning path: Stage 3 (docs/LEARNING_PATH.md).
 """
 
 from pathlib import Path

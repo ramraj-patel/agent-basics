@@ -1,4 +1,7 @@
-"""Safety guards for filesystem and shell access — pure, unit-testable helpers."""
+"""Safety guards for filesystem and shell access — pure, unit-testable helpers.
+
+Learning path: Stage 2 (docs/LEARNING_PATH.md).
+"""
 
 import re
 from pathlib import Path

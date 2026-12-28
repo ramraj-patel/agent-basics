@@ -241,7 +241,7 @@ flowchart LR
 
 ## 5. Suggested project layout
 
-Documented target structure (created during implementation, not now). Each module maps to the reference-agent file that inspired it.
+The structure of this repo. Where a file was inspired by the reference agent, that file is shown. [LEARNING_PATH.md](LEARNING_PATH.md) says which stage introduces each one.
 
 ```
 agent-basic/
@@ -255,7 +255,17 @@ agent-basic/
 │   ├── skills.py           # skill index + loader                <- src/agent/skills.ts
 │   ├── workspace.py        # create/destroy scratch dir          <- src/agent/workspace.ts
 │   ├── memory.py           # session history + summarization     <- src/agent/session-history.ts
-│   └── safety.py           # path guard, command guard           <- src/security/*
+│   ├── safety.py           # path guard, command guard           <- src/security/*
+│   ├── events.py           # lifecycle events + fan-out
+│   ├── observers.py        # logging + token usage
+│   ├── tracing.py          # optional traces to Phoenix
+│   ├── service.py          # one run with session memory (CLI + server)
+│   ├── providers.py        # provider errors, timeout, one retry
+│   ├── results.py          # tool results kept between turns
+│   ├── sandbox.py          # run commands in a container
+│   └── limiter.py          # limit on active runs
+├── server.py               # HTTP + streaming API
+├── web/index.html          # the web page
 ├── skills/
 │   └── <name>/SKILL.md     # progressive-disclosure skill docs   <- skills/**/SKILL.md
 ├── config.py               # load MODEL + keys + settings        <- src/config/*

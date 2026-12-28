@@ -2,6 +2,8 @@
 
 A run holds its slot until it really ends. A client that disconnects does not stop
 its run, so freeing the slot then would let more runs start than the limit allows.
+
+Learning path: Stage 10 (docs/LEARNING_PATH.md).
 """
 
 import asyncio

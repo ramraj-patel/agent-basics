@@ -1,4 +1,7 @@
-"""Load environment configuration and expose runtime settings."""
+"""Load environment configuration and expose runtime settings.
+
+Learning path: Stage 10 (docs/LEARNING_PATH.md).
+"""
 
 import os
 
