@@ -4,7 +4,7 @@ A from-scratch learning project for building a **coding/tool-using AI agent in P
 
 The design is distilled from a production TypeScript agent but rebuilt around a **provider-agnostic** Python stack so you can swap LLM providers by changing a model string, not the code.
 
-> Status: **Stages 0–6 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
+> Status: **Stages 0–7 implemented** (bare call → tool loop → primitives + workspace → skills → prompt composition + memory → observability core: lifecycle events + token-usage tracking + opt-in OpenTelemetry tracing to Phoenix → HTTP + SSE server + web page → reliability: tool errors, output caps, provider retries). The staged build path continues in [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md).
 
 ## The one idea to take away
 
@@ -317,7 +317,8 @@ LLM judge; set `JUDGE_MODEL` to grade with a different model than `MODEL`. See
 
 | Doc | What it covers |
 | --- | --- |
-| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–6). Start here. |
+| [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) | The core loop, portable patterns, recommended stack, and the staged build path (Stage 0–10). Start here. |
+| [docs/AGENT_POOL.md](docs/AGENT_POOL.md) | Stage 10 design: shared resources, a limit on concurrent runs, and hot-reload skills. |
 | [docs/GUIDELINES.md](docs/GUIDELINES.md) | PEP-based coding standards, tooling, and safety guardrails. |
 | [docs/EVALS.md](docs/EVALS.md) | How to measure quality: staged evals (smoke tests → LLM-as-judge → Phoenix experiments) and tracing. |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | "Start here" for the implementation session: first steps, build order, acceptance criteria. |
