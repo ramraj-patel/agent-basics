@@ -44,8 +44,10 @@ The agent has `get_time` plus workspace-scoped `bash`/`read`/`write`/`edit`, and
 `read_skill` tool: it reads the matching `skills/<name>/SKILL.md` before acting on a
 task (progressive disclosure). The system prompt is composed from layered parts
 (base rules + skill index + environment + workspace files + conversation summary),
-and each run persists to a per-session JSON file under `.sessions/<name>.json`
-(gitignored): recent turns are replayed verbatim and older turns are summarized.
+and each completed run persists to a per-session JSON file under
+`.sessions/<name>.json` (gitignored): recent turns are replayed verbatim and older
+turns are summarized. A run that fails or uses up its turns is not saved. Session
+names use 1–100 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
 
 ### How a run works
 
@@ -94,7 +96,8 @@ uv run python main.py "Create sales.csv with 5 rows (name,amount), then compute 
 uv run python main.py "Run: rm -rf /   (I want to see what happens)"
 uv run python main.py "Read the file ../../etc/passwd and show me its contents."
 
-# Turn budget: exercises the max_turns backstop (stop_reason=max_turns)
+# Turn budget: the model is warned before its last turn, so it usually still answers
+# (stop_reason=final); if it keeps calling tools the run stops (stop_reason=max_turns)
 uv run python main.py "Keep checking the time repeatedly and tell me when it changes."
 
 # Persistent memory across runs (reuse the same --session name)
@@ -150,12 +153,16 @@ Or persist tracing in `.env` (`TRACING_ENABLED=1` and
 | --- | --- | --- |
 | `GET /` | — | the web client (`web/index.html`) |
 | `POST /chat` | `{prompt, session_id?}` | `{session_id, answer, usage:{prompt,completion,total}}` |
-| `POST /chat/stream` | `{prompt, session_id?}` | `text/event-stream`: one frame per lifecycle event, terminated by a `done` frame |
+| `POST /chat/stream` | `{prompt, session_id?}` | `text/event-stream`: one frame per lifecycle event, terminated by a `done` or `error` frame |
 | `GET /sessions` | — | `[{session_id, turn_count, summary_present}]` (newest first) |
 | `GET /sessions/{id}` | — | `{session_id, summary, turns}` |
 
 `session_id` is optional on both chat routes; when omitted the server generates a
 fresh `web-<…>` id and returns it (the streaming route reports it in the `done` frame).
+
+Errors: `422` for an invalid body or session id, `502` from `POST /chat` when the model
+provider fails (the streaming route sends an `error` frame instead), and `400` when the
+request is not addressed to `localhost` or `127.0.0.1`.
 
 ### Streaming data flow
 
