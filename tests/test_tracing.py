@@ -3,6 +3,9 @@
 Uses an in-memory span exporter so no live Phoenix (or network) is required.
 """
 
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -132,3 +135,70 @@ def test_server_sends_every_span_before_it_stops(
     assert len(exporters) == 1
     names = [span.name for span in exporters[0].get_finished_spans()]
     assert names.count("agent.run") == 3
+
+
+def test_run_that_outlives_the_server_keeps_its_trace(
+    exporters: list[InMemorySpanExporter],
+) -> None:
+    with TestClient(server.app, base_url="http://localhost"):
+        tracer = build_tracer(True, "http://x")
+        assert tracer is not None
+        tracer(RunStart(model="m", max_turns=1, prompt="hi"))
+    tracer(RunEnd(1, "final", Usage(), 1.0))
+
+    tracing.shutdown_tracing()
+    assert [s.name for s in exporters[0].get_finished_spans()] == ["agent.run"]
+
+
+def test_flush_does_not_wait_forever_for_a_slow_collector(
+    exporters: list[InMemorySpanExporter], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tracer = build_tracer(True, "http://x")
+    assert tracer is not None
+    monkeypatch.setattr(exporters[0], "export", lambda _spans: time.sleep(2))
+    tracer(RunStart(model="m", max_turns=1, prompt="hi"))
+    tracer(RunEnd(1, "final", Usage(), 1.0))
+
+    started = time.monotonic()
+    tracing.flush_tracing(timeout=0.2)
+    assert time.monotonic() - started < 1
+
+
+def test_process_sends_its_spans_when_it_exits() -> None:
+    code = """
+from opentelemetry.exporter.otlp.proto.http import trace_exporter
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter
+trace_exporter.OTLPSpanExporter = lambda endpoint: ConsoleSpanExporter()
+from agent.events import RunEnd, RunStart, Usage
+from agent.tracing import build_tracer
+tracer = build_tracer(True, "http://x")
+tracer(RunStart(model="m", max_turns=1, prompt="hi"))
+tracer(RunEnd(1, "final", Usage(), 1.0))
+"""
+    root = Path(__file__).resolve().parent.parent
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=root, capture_output=True, text=True
+    )
+    assert '"name": "agent.run"' in done.stdout, done.stderr
+
+
+def test_overlapping_runs_keep_separate_traces(
+    exporters: list[InMemorySpanExporter],
+) -> None:
+    tracers = [build_tracer(True, "http://x") for _ in range(2)]
+    for event in [
+        RunStart(model="m", max_turns=1, prompt="hi"),
+        TurnStart(turn=0),
+        RunEnd(1, "final", Usage(), 1.0),
+    ]:
+        for tracer in tracers:
+            assert tracer is not None
+            tracer(event)
+
+    tracing.shutdown_tracing()
+    traces: dict[int, list[str]] = {}
+    for span in exporters[0].get_finished_spans():
+        assert span.context is not None
+        traces.setdefault(span.context.trace_id, []).append(span.name)
+    expected = ["agent.run", "agent.turn.0", "llm.generate"]
+    assert [sorted(names) for names in traces.values()] == [expected, expected]

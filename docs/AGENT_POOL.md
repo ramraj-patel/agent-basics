@@ -20,7 +20,7 @@ scratch:
 ```
 run_prompt()
   ├── load_session()          read .sessions/<id>.json from disk
-  ├── _UsageCollector()       fresh instance
+  ├── _OutcomeCollector()       fresh instance
   ├── LoggingSubscriber()     fresh instance
   ├── UsageTracker()          fresh instance
   ├── build_tracer()          fresh SpanTracer on the shared provider
@@ -146,7 +146,7 @@ These carry mutable per-run state or must be isolated for correctness:
 - **Workspace-bound tools** -- `bash`, `read`, `write`, `edit` closures over
   the tmpdir path. Cannot be reused because the path changes every run.
 - **Subscribers list** -- `LoggingSubscriber`, `UsageTracker`,
-  `_UsageCollector`, caller's `on_event`. Each accumulates state for one run.
+  `_OutcomeCollector`, caller's `on_event`. Each accumulates state for one run.
 - **SpanTracer instance** -- Holds mutable span references (`_run`, `_turn`,
   `_llm`, `_tool`) for exactly one run.
 - **Messages list** -- Conversation history snapshot plus the new prompt.
@@ -173,6 +173,8 @@ request
 ```
 
 ### Shared resources
+
+Not built yet; the tracer provider lives in `agent/tracing.py` (Section 6, step 1).
 
 ```python
 @dataclass(frozen=True)
@@ -243,9 +245,9 @@ needs a shared store and should wait until there is a real need.
 
 Each step ships and is tested on its own.
 
-1. **Shared tracer provider (done).** Created on the first traced run and closed
-   when the server or CLI stops. `Resources` waits until there is a second thing
-   to share.
+1. **Shared tracer provider (done).** Created on the first traced run, flushed
+   when the server stops and closed when the process exits. `Resources` waits
+   until there is a second thing to share.
    *Check:* 100 concurrent runs create one provider.
 2. **Run limit.** Add the semaphore, dedicated executor, 503 response and
    graceful shutdown. *Check:* with a limit of 2, a third concurrent request

@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "agent-basic"
 
+_FLUSH_TIMEOUT_S = 5.0
+
 _provider_lock = threading.Lock()
 _provider: Any | None = None
 
@@ -140,6 +142,19 @@ def _shared_provider(endpoint: str) -> Any:
         return _provider
 
 
+def flush_tracing(timeout: float = _FLUSH_TIMEOUT_S) -> None:
+    """Send buffered spans, waiting at most ``timeout`` seconds; runs may go on.
+
+    Uses its own thread because ``force_flush`` does not honor a timeout.
+    """
+    with _provider_lock:
+        provider = _provider
+    if provider is not None:
+        flush = threading.Thread(target=provider.force_flush, daemon=True)
+        flush.start()
+        flush.join(timeout)
+
+
 def shutdown_tracing() -> None:
     """Send any buffered spans and close the shared provider, if there is one."""
     global _provider
@@ -149,8 +164,8 @@ def shutdown_tracing() -> None:
         provider.shutdown()
 
 
-# Covers the CLI, which exits right after a run. The server also calls this when it
-# stops, because a process ended by SIGTERM does not run exit hooks.
+# Runs after worker threads finish, so it also catches runs that outlive the server.
+# A process ended by SIGTERM skips it, which is why the server flushes when it stops.
 atexit.register(shutdown_tracing)
 
 

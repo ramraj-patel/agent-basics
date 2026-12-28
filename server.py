@@ -36,7 +36,7 @@ from agent.memory import (
 from agent.providers import ProviderError
 from agent.sandbox import SandboxUnavailableError
 from agent.service import new_session_id, run_prompt
-from agent.tracing import shutdown_tracing
+from agent.tracing import flush_tracing
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +47,9 @@ WEB_DIR = Path(__file__).resolve().parent / "web"
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Close shared resources when the server stops."""
+    """Send buffered traces when the server stops; a run may still be finishing."""
     yield
-    await asyncio.to_thread(shutdown_tracing)
+    flush_tracing()
 
 
 app = FastAPI(title="agent-basic", version="0.6.0", lifespan=lifespan)
