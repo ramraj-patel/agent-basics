@@ -1,0 +1,112 @@
+"""Provider-error handling: classify failures, retry transient ones once.
+
+LiteLLM's default request timeout is 6000 seconds, so every call made through
+``call_model`` carries an explicit one.
+"""
+
+import logging
+import time
+from collections.abc import Callable
+from enum import StrEnum
+from typing import Any
+
+from litellm import exceptions as llm_errors
+
+logger = logging.getLogger(__name__)
+
+REQUEST_TIMEOUT_S = 300
+RETRY_DELAY_S = 1.0
+
+
+class ProviderErrorKind(StrEnum):
+    """Coarse failure classes that need different handling."""
+
+    RATE_LIMIT = "rate_limit"
+    TIMEOUT = "timeout"
+    SERVER_ERROR = "server_error"
+    CONTEXT_LENGTH = "context_length"
+    AUTH = "auth"
+    INVALID_REQUEST = "invalid_request"
+    UNKNOWN = "unknown"
+
+
+# Checked in order: context overflow is a subclass of BadRequestError.
+_KINDS: tuple[tuple[type[Exception], ProviderErrorKind], ...] = (
+    (llm_errors.ContextWindowExceededError, ProviderErrorKind.CONTEXT_LENGTH),
+    (llm_errors.RateLimitError, ProviderErrorKind.RATE_LIMIT),
+    (llm_errors.Timeout, ProviderErrorKind.TIMEOUT),
+    (llm_errors.AuthenticationError, ProviderErrorKind.AUTH),
+    (llm_errors.PermissionDeniedError, ProviderErrorKind.AUTH),
+    (llm_errors.BadRequestError, ProviderErrorKind.INVALID_REQUEST),
+    (llm_errors.NotFoundError, ProviderErrorKind.INVALID_REQUEST),
+    (llm_errors.InternalServerError, ProviderErrorKind.SERVER_ERROR),
+    (llm_errors.ServiceUnavailableError, ProviderErrorKind.SERVER_ERROR),
+    (llm_errors.BadGatewayError, ProviderErrorKind.SERVER_ERROR),
+    (llm_errors.APIConnectionError, ProviderErrorKind.SERVER_ERROR),
+)
+
+# Access problems that arrive as BadRequestError: Vertex 403s (e.g. a spend cap)
+# and an empty Anthropic credit balance.
+_ACCESS_MARKERS = ("PERMISSION_DENIED", "credit balance is too low")
+
+_TRANSIENT = frozenset(
+    {
+        ProviderErrorKind.RATE_LIMIT,
+        ProviderErrorKind.TIMEOUT,
+        ProviderErrorKind.SERVER_ERROR,
+    }
+)
+
+_USER_MESSAGES: dict[ProviderErrorKind, str] = {
+    ProviderErrorKind.RATE_LIMIT: "The model provider is at capacity. Retry shortly.",
+    ProviderErrorKind.TIMEOUT: "The model provider took too long to respond.",
+    ProviderErrorKind.SERVER_ERROR: "The model provider had a temporary problem.",
+    ProviderErrorKind.CONTEXT_LENGTH: (
+        "The conversation is too long for the model. Start a new session."
+    ),
+    ProviderErrorKind.AUTH: (
+        "The model provider refused access. Check credentials, permissions and billing."
+    ),
+    ProviderErrorKind.INVALID_REQUEST: "The model provider rejected the request.",
+    ProviderErrorKind.UNKNOWN: "The model call failed unexpectedly.",
+}
+
+
+class ProviderError(Exception):
+    """A model call failed; the message is safe to show to a user."""
+
+    def __init__(self, kind: ProviderErrorKind) -> None:
+        super().__init__(_USER_MESSAGES[kind])
+        self.kind = kind
+
+
+def classify(exc: Exception) -> ProviderErrorKind:
+    """Map a LiteLLM exception to a coarse failure class."""
+    if isinstance(exc, llm_errors.BadRequestError) and any(
+        marker in str(exc) for marker in _ACCESS_MARKERS
+    ):
+        return ProviderErrorKind.AUTH
+    for error_type, kind in _KINDS:
+        if isinstance(exc, error_type):
+            return kind
+    return ProviderErrorKind.UNKNOWN
+
+
+def call_model(completion: Callable[..., Any], **request: Any) -> Any:
+    """Call ``completion``, retrying a transient failure once.
+
+    Raises :class:`ProviderError` when the call cannot be recovered; the original
+    exception is logged and kept as its cause. Retrying is safe because responses
+    are not streamed: a failed call has produced nothing yet.
+    """
+    for is_last_attempt in (False, True):
+        try:
+            return completion(timeout=REQUEST_TIMEOUT_S, **request)
+        except Exception as exc:
+            kind = classify(exc)
+            if is_last_attempt or kind not in _TRANSIENT:
+                logger.error("[THINKING] provider error kind=%s error=%s", kind, exc)
+                raise ProviderError(kind) from exc
+            logger.warning("[THINKING] provider error kind=%s; retrying once", kind)
+            time.sleep(RETRY_DELAY_S)
+    raise AssertionError("unreachable")

@@ -15,16 +15,23 @@ import logging
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
+from fastapi import Path as PathParam
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 from agent.events import Event, event_name, event_to_data
-from agent.memory import SESSIONS_DIR, list_sessions, load_session
+from agent.memory import (
+    SESSION_ID_PATTERN,
+    SESSIONS_DIR,
+    list_sessions,
+    load_session,
+)
+from agent.providers import ProviderError
 from agent.service import new_session_id, run_prompt
 
 logger = logging.getLogger(__name__)
@@ -40,7 +47,9 @@ class ChatRequest(BaseModel):
     """A chat request: the prompt plus an optional session to continue."""
 
     prompt: str
-    session_id: str | None = None
+    session_id: Annotated[str, StringConstraints(pattern=SESSION_ID_PATTERN)] | None = (
+        None
+    )
 
 
 def _usage_dict(usage: Any) -> dict[str, int]:
@@ -67,9 +76,12 @@ def index() -> FileResponse:
 async def chat(request: ChatRequest) -> dict[str, Any]:
     """Run a prompt to completion in a threadpool and return the answer + usage."""
     session_id = request.session_id or new_session_id()
-    answer, usage = await asyncio.to_thread(
-        run_prompt, request.prompt, session_id, None, SESSIONS_DIR
-    )
+    try:
+        answer, usage = await asyncio.to_thread(
+            run_prompt, request.prompt, session_id, None, SESSIONS_DIR
+        )
+    except ProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return {
         "session_id": session_id,
         "answer": answer,
@@ -133,7 +145,9 @@ def sessions() -> list[dict[str, Any]]:
 
 
 @app.get("/sessions/{session_id}")
-def session_detail(session_id: str) -> dict[str, Any]:
+def session_detail(
+    session_id: Annotated[str, PathParam(pattern=SESSION_ID_PATTERN)],
+) -> dict[str, Any]:
     """Return one session's rolling summary and recent raw turns."""
     session = load_session(session_id, SESSIONS_DIR)
     return {

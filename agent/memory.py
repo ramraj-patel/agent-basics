@@ -7,12 +7,14 @@ the prompt composer injects as a "conversation so far" layer.
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from litellm import completion
 
+from agent.providers import ProviderError, call_model
 from config import MODEL
 
 logger = logging.getLogger(__name__)
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 SESSIONS_DIR = Path(__file__).resolve().parent.parent / ".sessions"
 MAX_RECENT_TURNS = 6
 KEEP_RECENT_TURNS = 4
+SESSION_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 
 _SUMMARY_SYSTEM = (
     "You maintain a running summary of a conversation between a user and an AI "
@@ -27,6 +30,10 @@ _SUMMARY_SYSTEM = (
     "summary that preserves facts, decisions, and context needed to continue the "
     "conversation. Reply with only the summary text."
 )
+
+
+class InvalidSessionIdError(ValueError):
+    """Raised when a session id is not safe to use as a file name."""
 
 
 @dataclass
@@ -39,7 +46,12 @@ class Session:
 
 
 def session_path(session_id: str, sessions_dir: Path = SESSIONS_DIR) -> Path:
-    """Return the JSON file path for a session id."""
+    """Return the JSON file path for a session id, rejecting unsafe ids."""
+    if not re.fullmatch(SESSION_ID_PATTERN, session_id):
+        raise InvalidSessionIdError(
+            f"invalid session id {session_id!r}: use 1-100 letters, digits, '.', '_' "
+            "or '-', starting with a letter or digit"
+        )
     return sessions_dir / f"{session_id}.json"
 
 
@@ -105,7 +117,8 @@ def _summarize(summary: str, turns: list[dict[str, str]]) -> str:
     """Fold ``turns`` into an updated running summary via one LLM call."""
     conversation = "\n".join(f"{turn['role']}: {turn['content']}" for turn in turns)
     user = f"Existing summary:\n{summary or '(none)'}\n\nNew turns:\n{conversation}"
-    response = completion(
+    response = call_model(
+        completion,
         model=MODEL,
         messages=[
             {"role": "system", "content": _SUMMARY_SYSTEM},
@@ -123,12 +136,21 @@ def maybe_summarize(
     """Fold the oldest turns into the summary once history grows too long.
 
     Keeps the most recent ``keep`` turns raw; everything older is summarized. A
-    no-op while ``len(turns) <= max_turns``.
+    no-op while ``len(turns) <= max_turns``. If the summary call fails, all turns
+    are kept and folding is tried again after the next run.
     """
     if len(session.turns) <= max_turns:
         return
     folded = session.turns[:-keep]
-    session.summary = _summarize(session.summary, folded)
+    try:
+        session.summary = _summarize(session.summary, folded)
+    except ProviderError as exc:
+        logger.warning(
+            "memory: session=%s summary failed (%s); keeping all turns",
+            session.session_id,
+            exc.kind,
+        )
+        return
     session.turns = session.turns[-keep:]
     logger.info(
         "memory: session=%s folded %d turns into summary, kept %d",

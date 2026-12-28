@@ -1,6 +1,7 @@
 """The agent loop: call the model, run any tools it requests, repeat until done."""
 
 import json
+import logging
 import time
 from typing import Any
 
@@ -17,11 +18,18 @@ from agent.events import (
     TurnStart,
     Usage,
 )
-from agent.tools import Tool, default_tools
+from agent.providers import call_model
+from agent.tools import Tool, cap_output, default_tools
 from config import MODEL
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_SYSTEM = "You are a helpful assistant. Use the provided tools when they help."
 DEFAULT_MAX_TURNS = 10
+LAST_TURN_WARNING = (
+    "This is your last turn. Answer now with the results you already have, say what "
+    "is unfinished, and do not call any more tools."
+)
 
 
 def _ignore(_event: Event) -> None:
@@ -45,23 +53,65 @@ def _usage_from_response(response: Any) -> Usage:
     )
 
 
+def _parse_args(raw: str | None) -> dict[str, Any]:
+    """Decode a tool call's JSON arguments, which must form an object."""
+    args = json.loads(raw or "{}")
+    if not isinstance(args, dict):
+        raise ValueError(f"expected a JSON object, got {type(args).__name__}")
+    return args
+
+
+def _replayable(message: dict[str, Any]) -> dict[str, Any]:
+    """Return an assistant message whose tool-call arguments are all valid JSON.
+
+    LiteLLM re-parses past arguments when it converts history for a provider, so
+    replaying malformed ones would crash every later turn.
+    """
+    calls = []
+    for call in message.get("tool_calls") or []:
+        try:
+            _parse_args(call["function"]["arguments"])
+        except ValueError:
+            call = {**call, "function": {**call["function"], "arguments": "{}"}}
+        calls.append(call)
+    return {**message, "tool_calls": calls} if calls else message
+
+
+def _execute(registry: dict[str, Tool], name: str, raw_args: str | None) -> str:
+    """Run a tool, turning any failure into an ``error:`` result for the model."""
+    if name not in registry:
+        return f"error: unknown tool {name!r}; available: {', '.join(registry)}"
+    try:
+        args = _parse_args(raw_args)
+    except ValueError as exc:
+        return f"error: invalid arguments for {name}: {exc}"
+    try:
+        return cap_output(registry[name].run(**args))
+    except Exception as exc:
+        # The tool boundary: the model can often fix its call, so no tool
+        # failure may end the run.
+        logger.warning("[TOOL_RESPONSE] tool=%s raised", name, exc_info=True)
+        return f"error: {type(exc).__name__}: {exc}"
+
+
 def _run_tool(
     registry: dict[str, Tool],
     name: str,
-    args: dict[str, Any],
+    raw_args: str | None,
     turn: int,
     emit: EventCallback,
+    trace: list[dict[str, Any]] | None,
 ) -> str:
-    """Run one tool, emitting ToolStart/ToolEnd and timing the call."""
+    """Run one tool call, recording it and emitting ToolStart/ToolEnd."""
+    try:
+        args = _parse_args(raw_args)
+    except ValueError:
+        args = {}
+    if trace is not None:
+        trace.append({"turn": turn, "tool": name, "args": args})
     start = time.perf_counter()
     emit(ToolStart(turn=turn, tool=name, args=args))
-    try:
-        result = registry[name].run(**args)
-    except Exception:
-        emit(
-            ToolEnd(turn=turn, tool=name, is_error=True, elapsed_ms=_elapsed_ms(start))
-        )
-        raise
+    result = _execute(registry, name, raw_args)
     emit(
         ToolEnd(
             turn=turn,
@@ -85,13 +135,18 @@ def run_agent(
     """Run the agent loop for one prompt and return the final text reply.
 
     The loop stops when the model returns a message with no tool calls, or when
-    ``max_turns`` is reached (the safety backstop against infinite loops). When a
+    ``max_turns`` is reached (the safety backstop against infinite loops); the
+    model is warned before its last turn so it can answer with what it has. When a
     ``trace`` list is passed, each tool call is appended to it as
     ``{"turn", "tool", "args"}`` so callers (e.g. evals) can inspect the
     trajectory. ``history`` holds prior conversation turns to replay before the
     new prompt (multi-turn memory). ``on_event`` receives lifecycle events for
     logging, usage tracking, and tracing; the loop itself stays free of those
     concerns.
+
+    Tool failures are returned to the model as ``error:`` results. A model call
+    that cannot be recovered raises ``ProviderError``. ``RunEnd`` is emitted on
+    every exit, with ``stop_reason`` ``final``, ``max_turns`` or ``error``.
     """
     registry = default_tools() if tools is None else tools
     emit: EventCallback = on_event or _ignore
@@ -101,48 +156,55 @@ def run_agent(
     ]
     run_start = time.perf_counter()
     usage_total = Usage()
+    turns_used = 0
+    stop_reason = "error"
     emit(RunStart(model=MODEL, max_turns=max_turns, prompt=prompt))
 
-    for turn in range(max_turns):
-        emit(TurnStart(turn=turn))
-        response = completion(
-            model=MODEL,
-            messages=[{"role": "system", "content": system}, *messages],
-            tools=[tool.schema for tool in registry.values()],
-        )
-        message = response.choices[0].message
-        messages.append(message.model_dump())
-        usage = _usage_from_response(response)
-        usage_total = usage_total + usage
-        emit(LlmEnd(turn=turn, usage=usage, has_tool_calls=bool(message.tool_calls)))
-
-        if not message.tool_calls:
+    try:
+        for turn in range(max_turns):
+            turns_used = turn + 1
+            emit(TurnStart(turn=turn))
+            if turn > 0 and turns_used == max_turns:
+                messages.append({"role": "user", "content": LAST_TURN_WARNING})
+            response = call_model(
+                completion,
+                model=MODEL,
+                messages=[{"role": "system", "content": system}, *messages],
+                tools=[tool.schema for tool in registry.values()],
+            )
+            message = response.choices[0].message
+            messages.append(_replayable(message.model_dump()))
+            usage = _usage_from_response(response)
+            usage_total = usage_total + usage
             emit(
-                RunEnd(
-                    turns_used=turn + 1,
-                    stop_reason="final",
-                    usage_total=usage_total,
-                    elapsed_ms=_elapsed_ms(run_start),
+                LlmEnd(turn=turn, usage=usage, has_tool_calls=bool(message.tool_calls))
+            )
+
+            if not message.tool_calls:
+                stop_reason = "final"
+                return message.content or ""
+
+            for call in message.tool_calls:
+                result = _run_tool(
+                    registry,
+                    call.function.name,
+                    call.function.arguments,
+                    turn,
+                    emit,
+                    trace,
                 )
-            )
-            return message.content or ""
+                messages.append(
+                    {"role": "tool", "tool_call_id": call.id, "content": result}
+                )
 
-        for call in message.tool_calls:
-            name = call.function.name
-            args = json.loads(call.function.arguments or "{}")
-            if trace is not None:
-                trace.append({"turn": turn, "tool": name, "args": args})
-            result = _run_tool(registry, name, args, turn, emit)
-            messages.append(
-                {"role": "tool", "tool_call_id": call.id, "content": result}
+        stop_reason = "max_turns"
+        return "(max turns reached)"
+    finally:
+        emit(
+            RunEnd(
+                turns_used=turns_used,
+                stop_reason=stop_reason,
+                usage_total=usage_total,
+                elapsed_ms=_elapsed_ms(run_start),
             )
-
-    emit(
-        RunEnd(
-            turns_used=max_turns,
-            stop_reason="max_turns",
-            usage_total=usage_total,
-            elapsed_ms=_elapsed_ms(run_start),
         )
-    )
-    return "(max turns reached)"
