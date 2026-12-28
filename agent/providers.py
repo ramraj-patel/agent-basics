@@ -6,10 +6,12 @@ LiteLLM's default request timeout is 6000 seconds, so every call made through
 
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from enum import StrEnum
 from typing import Any
 
+import httpx
+from google.auth import exceptions as google_errors
 from litellm import exceptions as llm_errors
 
 logger = logging.getLogger(__name__)
@@ -42,12 +44,21 @@ _KINDS: tuple[tuple[type[Exception], ProviderErrorKind], ...] = (
     (llm_errors.InternalServerError, ProviderErrorKind.SERVER_ERROR),
     (llm_errors.ServiceUnavailableError, ProviderErrorKind.SERVER_ERROR),
     (llm_errors.BadGatewayError, ProviderErrorKind.SERVER_ERROR),
-    (llm_errors.APIConnectionError, ProviderErrorKind.SERVER_ERROR),
 )
 
-# Access problems that arrive as BadRequestError: Vertex 403s (e.g. a spend cap)
-# and an empty Anthropic credit balance.
-_ACCESS_MARKERS = ("PERMISSION_DENIED", "credit balance is too low")
+# LiteLLM reports some access problems under unrelated exception types, so these
+# are found by status code, by cause, or (when neither survives) by message:
+# Vertex 403s such as a spend cap, an empty Anthropic balance, a missing key file.
+_ACCESS_STATUS_CODES = frozenset({401, 403})
+_ACCESS_ERRORS = (google_errors.RefreshError, google_errors.DefaultCredentialsError)
+_ACCESS_MARKERS = (
+    "PERMISSION_DENIED",
+    "credit balance is too low",
+    "Unable to load vertex credentials",
+)
+_MARKED_ERRORS = (llm_errors.BadRequestError, llm_errors.APIConnectionError)
+
+_NETWORK_ERRORS = (httpx.TransportError, google_errors.TransportError)
 
 _TRANSIENT = frozenset(
     {
@@ -80,15 +91,37 @@ class ProviderError(Exception):
         self.kind = kind
 
 
-def classify(exc: Exception) -> ProviderErrorKind:
-    """Map a LiteLLM exception to a coarse failure class."""
-    if isinstance(exc, llm_errors.BadRequestError) and any(
+def _with_causes(exc: BaseException | None) -> Iterator[BaseException]:
+    """Yield an exception followed by the chain of exceptions behind it."""
+    while exc is not None:
+        yield exc
+        exc = exc.__cause__ or exc.__context__
+
+
+def _is_access_error(exc: Exception) -> bool:
+    """Whether a failure comes from credentials, permissions or billing."""
+    if isinstance(exc, _MARKED_ERRORS) and any(
         marker in str(exc) for marker in _ACCESS_MARKERS
     ):
+        return True
+    return any(
+        isinstance(error, _ACCESS_ERRORS)
+        or getattr(error, "status_code", None) in _ACCESS_STATUS_CODES
+        for error in _with_causes(exc)
+    )
+
+
+def classify(exc: Exception) -> ProviderErrorKind:
+    """Map a LiteLLM exception to a coarse failure class."""
+    if _is_access_error(exc):
         return ProviderErrorKind.AUTH
     for error_type, kind in _KINDS:
         if isinstance(exc, error_type):
             return kind
+    # LiteLLM wraps any exception it cannot map in APIConnectionError, so only
+    # one with a network failure behind it is worth retrying.
+    if any(isinstance(error, _NETWORK_ERRORS) for error in _with_causes(exc)):
+        return ProviderErrorKind.SERVER_ERROR
     return ProviderErrorKind.UNKNOWN
 
 
@@ -97,15 +130,21 @@ def call_model(completion: Callable[..., Any], **request: Any) -> Any:
 
     Raises :class:`ProviderError` when the call cannot be recovered; the original
     exception is logged and kept as its cause. Retrying is safe because responses
-    are not streamed: a failed call has produced nothing yet.
+    are not streamed: a failed call has produced nothing yet. ``max_retries=0``
+    stops provider clients from adding retries of their own.
     """
     for is_last_attempt in (False, True):
         try:
-            return completion(timeout=REQUEST_TIMEOUT_S, **request)
+            return completion(timeout=REQUEST_TIMEOUT_S, max_retries=0, **request)
         except Exception as exc:
             kind = classify(exc)
             if is_last_attempt or kind not in _TRANSIENT:
-                logger.error("[THINKING] provider error kind=%s error=%s", kind, exc)
+                logger.error(
+                    "[THINKING] provider error kind=%s error=%s",
+                    kind,
+                    exc,
+                    exc_info=kind is ProviderErrorKind.UNKNOWN,
+                )
                 raise ProviderError(kind) from exc
             logger.warning("[THINKING] provider error kind=%s; retrying once", kind)
             time.sleep(RETRY_DELAY_S)

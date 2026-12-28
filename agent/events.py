@@ -82,7 +82,7 @@ class ToolEnd(Event):
 
 @dataclass(frozen=True)
 class RunEnd(Event):
-    """The run finished, either normally or by hitting ``max_turns``."""
+    """The run finished, normally, by hitting ``max_turns``, or on an error."""
 
     turns_used: int
     stop_reason: str

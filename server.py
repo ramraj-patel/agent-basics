@@ -4,7 +4,7 @@ A thin FastAPI wrapper that reuses the existing loop / events / memory / workspa
 unchanged. ``POST /chat`` runs a prompt in a threadpool and returns the answer as
 JSON; ``POST /chat/stream`` bridges the same blocking run to Server-Sent Events by
 feeding the Stage 5 ``on_event`` callback through an ``asyncio.Queue`` and emitting
-one ``event:``/``data:`` frame per lifecycle event, terminated by a ``done`` frame
+one ``event:``/``data:`` frame per lifecycle event, ended by ``done`` or ``error``
 (mirrors the reference agent's ``src/routes/chat.ts``). Two read routes expose
 persisted sessions, and the static page at ``/`` drives it all.
 """
@@ -20,6 +20,7 @@ from typing import Annotated, Any
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi import Path as PathParam
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, StringConstraints
@@ -41,6 +42,9 @@ PORT = 8020
 WEB_DIR = Path(__file__).resolve().parent / "web"
 
 app = FastAPI(title="agent-basic", version="0.6.0")
+# The agent runs shell commands, so refuse requests a web page could send by
+# pointing its own hostname at this machine (DNS rebinding).
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 
 
 class ChatRequest(BaseModel):
@@ -114,9 +118,12 @@ async def chat_stream(request: ChatRequest) -> StreamingResponse:
                     },
                 )
             )
-        except Exception as exc:
-            logger.exception("[RESPONSE] stream run failed session=%s", session_id)
+        except ProviderError as exc:
             queue.put_nowait(("error", {"message": str(exc)}))
+        except Exception:
+            logger.exception("[RESPONSE] stream run failed session=%s", session_id)
+            message = "The run failed unexpectedly. See the server log."
+            queue.put_nowait(("error", {"message": message}))
 
     task = asyncio.create_task(run())
 
