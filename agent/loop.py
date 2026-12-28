@@ -80,6 +80,16 @@ def _replayable(message: dict[str, Any]) -> dict[str, Any]:
     return {**message, "tool_calls": calls} if calls else message
 
 
+def _cache_request(model: str) -> dict[str, Any]:
+    """Ask Anthropic to cache the prompt, so later turns re-read it cheaply.
+
+    Anthropic caches only on request. Other providers do not know this setting.
+    """
+    if model.startswith("anthropic/"):
+        return {"cache_control": {"type": "ephemeral"}}
+    return {}
+
+
 def _execute(registry: dict[str, Tool], name: str, raw_args: str | None) -> str:
     """Run a tool, turning any failure into an ``error:`` result for the model.
 
@@ -187,6 +197,7 @@ def run_agent(
                 model=MODEL,
                 messages=[{"role": "system", "content": system}, *messages],
                 tools=[tool.schema for tool in registry.values()],
+                **_cache_request(MODEL),
             )
             message = response.choices[0].message
             messages.append(_replayable(message.model_dump()))

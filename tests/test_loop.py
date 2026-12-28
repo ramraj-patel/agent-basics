@@ -130,3 +130,28 @@ def test_cached_prompt_tokens_are_read_from_the_response(
     )
     result = loop._usage_from_response(SimpleNamespace(usage=usage))
     assert (result.prompt, result.cached) == (100, cached)
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("anthropic/claude-opus-5-6", {"type": "ephemeral"}),
+        ("openai/gpt-4.1", None),
+        ("vertex_ai/gemini-2.5-flash", None),
+    ],
+)
+def test_only_anthropic_is_asked_to_cache_the_prompt(
+    monkeypatch: pytest.MonkeyPatch, model: str, expected: dict[str, str] | None
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def completion(**kwargs: Any) -> Any:
+        sent.append(kwargs)
+        message = SimpleNamespace(content="ok", tool_calls=None, model_dump=dict)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message)], usage=None)
+
+    monkeypatch.setattr(loop, "completion", completion)
+    monkeypatch.setattr(loop, "MODEL", model)
+    loop.run_agent("hi")
+    assert sent[0].get("cache_control") == expected
+    assert ("cache_control" in sent[0]) == (expected is not None)
